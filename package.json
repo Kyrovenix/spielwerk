@@ -1,0 +1,10 @@
+{
+  "name": "spielwerk",
+  "private": true,
+  "type": "module",
+  "description": "Spielwerk: Browserspiele. Die Dateien laufen direkt im Browser; dieses package.json sorgt nur dafuer, dass Node die .js-Dateien in tests/ und server/ als ES-Module laedt.",
+  "scripts": {
+    "test": "node tests/wabbelball.test.mjs && node tests/wabbelball-systems.test.mjs && node tests/wabbelball-net.test.mjs",
+    "wabbelball-server": "node server/wabbelball/server.mjs"
+  }
+}

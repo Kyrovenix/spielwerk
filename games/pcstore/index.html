@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Your Own PC Store</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css?v=8">
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="ui"></div>
+<div id="boot">
+  <div class="boot-card">
+    <div class="boot-logo">Your Own <b>PC Store</b></div>
+    <div class="boot-bar"><i id="bootFill"></i></div>
+    <div class="boot-msg" id="bootMsg">Lade 3D-Engine …</div>
+  </div>
+</div>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+// Spielwerk: diese Seite läuft im Spielrahmen der Seite (games/pcstore/main.js bindet sie ein).
+// Der Spielcode in src/ ist eine Kopie des Originals; einzige Ergänzung ist der Knopf
+// «Zur Spielebibliothek» im Titelmenü (src/ui.js).
+const VERSION = '9';
+const msg = (t, p) => {
+  const m = document.getElementById('bootMsg'); if (m) m.textContent = t;
+  const f = document.getElementById('bootFill'); if (f && p != null) f.style.width = Math.round(p * 100) + '%';
+};
+try {
+  const THREE = await import('three');
+  const { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js');
+  const { RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js');
+  const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
+  window.THREE = THREE;
+  window.TA = { RoomEnvironment, RoundedBoxGeometry, mergeGeometries };
+  const files = ['core', 'catalog', 'textures', 'models', 'pcsim', 'pcview', 'world', 'player', 'audio', 'os', 'workbench', 'game', 'modding', 'store', 'staff', 'ui', 'main'];
+  for (let i = 0; i < files.length; i++) {
+    msg('Lade Spiel … (' + files[i] + ')', 0.15 + 0.6 * i / files.length);
+    await new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'src/' + files[i] + '.js?v=' + VERSION;
+      s.onload = res;
+      s.onerror = () => rej(new Error('Datei konnte nicht geladen werden: ' + files[i] + '.js'));
+      document.head.appendChild(s);
+    });
+  }
+  msg('Baue die Garage …', 0.8);
+  await window.Main.start(msg);
+} catch (err) {
+  console.error(err);
+  msg('Fehler beim Start: ' + (err && err.message ? err.message : err) + ' – Internetverbindung prüfen und neu laden.');
+}
+</script>
+</body>
+</html>

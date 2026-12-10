@@ -1,0 +1,54 @@
+rules_version = '2';
+
+// Sicherheitsregeln für die Firestore-Datenbank von Spielwerk.
+// In der Firebase-Konsole: Firestore Database > Regeln > alles ersetzen durch diese Datei > Veröffentlichen.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    // ein echtes Konto (E-Mail und Passwort), kein unsichtbarer Gast
+    function member() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+    // ein Konto mit bestätigter E-Mail-Adresse
+    function verified() { return member() && request.auth.token.email_verified == true; }
+    function own(uid) { return signedIn() && request.auth.uid == uid; }
+    function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    function nameOk() {
+      return !('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 24);
+    }
+
+    // Bestenlisten: alle dürfen lesen, schreiben nur ins eigene Dokument und nur mit bestätigter E-Mail
+    match /lb/{uid} {
+      allow read: if true;
+      allow create, update: if verified() && own(uid) && nameOk();
+      allow delete: if verified() && own(uid);
+
+      // Geister der Rennstrecken (Polyrush)
+      match /ghosts/{track} {
+        allow read: if true;
+        allow write: if verified() && own(uid);
+      }
+    }
+
+    // Texte der Seite (Admin-Seite): alle lesen, nur der Besitzer schreibt
+    match /site/{doc} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Wer Besitzer ist, trägt der Besitzer selbst in der Konsole ein (Anleitung, Schritt 7)
+    match /admins/{uid} {
+      allow read: if own(uid);
+      allow write: if false;
+    }
+
+    // Vor- und Nachname: nur die Person selbst
+    match /users/{uid} {
+      allow read, write: if member() && own(uid);
+    }
+
+    // Spielstände in der Cloud: nur die Person selbst
+    match /saves/{uid}/keys/{key} {
+      allow read, write: if member() && own(uid);
+    }
+  }
+}

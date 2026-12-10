@@ -1,0 +1,19 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$room": {
+        ".read": "auth != null && $room.matches(/^[a-z0-9-]{1,40}$/)",
+        "$peer": {
+          ".write": "auth != null && $room.matches(/^[a-z0-9-]{1,40}$/) && $peer.matches(/^p[a-z0-9]{8,24}$/) && (data.exists() ? data.child('u').val() === auth.uid : newData.child('u').val() === auth.uid)",
+          ".validate": "newData.hasChildren(['u', 'p'])",
+          "u": { ".validate": "newData.val() === auth.uid" },
+          "p": { ".validate": "newData.isString() && newData.val().length <= 8000" },
+          "t": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}

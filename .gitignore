@@ -1,0 +1,8 @@
+# Protokolle der Firebase-Werkzeuge
+*-debug.log
+node_modules/
+.firebase/
+# Systemdateien
+.DS_Store
+Thumbs.db
+desktop.ini

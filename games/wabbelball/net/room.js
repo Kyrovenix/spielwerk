@@ -1,0 +1,367 @@
+// Online matches inside Spielwerk, through the site's rooms (window.spielwerk.use('room'), see
+// shared/backend.js). Everybody who opens Spielwerk can play online, no account needed.
+// Each player's state travels as its presence (at most a few KB, about 25 updates per second):
+//   lobby:  name, look, role (host/guest), ready
+//   match:  host: settings of the match, snapshots of the authority, the end result
+//           guest: its key changes [seq, tick, keys] until the host confirms them
+//   both:   ping and pong to measure the round trip
+// The host runs the authority (net/authority.js), the guest predicts (net/client.js).
+// Private rooms are named "wb-<code>", the search for an opponent meets in "wb-lobby".
+import { PROTOCOL, newCode, validCode, cleanInputs, cleanPlayer, cleanGame, cleanSummary } from './protocol.js';
+import { Authority } from './authority.js';
+import { PredictClient } from './client.js';
+import { freshSeed, newId } from '../core/rng.js';
+import { rulesFor } from '../core/rules.js';
+import { TICK_RATE } from '../core/constants.js';
+import { T } from '../data/texts.js';
+
+const V = 'wb1';
+const SEND_MS = 40; // at most 25 presence updates per second
+const RECONNECT_MS = 20000;
+const JOIN_WAIT_MS = 7000;
+
+// a platform call that may answer with a value or a promise, or throw
+async function ask(fn) { try { return await fn(); } catch { return null; } }
+
+function tabId() {
+  try { let id = sessionStorage.getItem('wabbelball.pid'); if (!id) { id = newId(10); sessionStorage.setItem('wabbelball.pid', id); } return id; } catch { return newId(10); }
+}
+
+export class RoomNet {
+  constructor(app) {
+    this.kind = 'room';
+    this.app = app;
+    this.room = null;
+    this.lobby = null;
+    this.status = 'idle'; // idle | checking | ready | off
+    this.view = 'hub'; // hub | room | search | play
+    this.code = '';
+    this.role = '';
+    this.pid = tabId();
+    this.st = {};
+    this.listeners = new Set();
+    this.error = '';
+    this.info = '';
+    this.lastSend = 0;
+    this.rtt = 0;
+    this.pingN = 0;
+    this.seenPong = -1;
+    this.timers = new Set();
+  }
+
+  on(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
+  changed() { for (const f of [...this.listeners]) { try { f(); } catch (e) { console.warn(e); } } }
+  later(fn, ms) { const id = setTimeout(() => { this.timers.delete(id); fn(); }, ms); this.timers.add(id); return id; }
+
+  async init() {
+    if (this.status === 'ready') return true;
+    if (this.status === 'off') return false;
+    this.status = 'checking';
+    // the reason decides what the screen says while online is off: 'host' (no online service set
+    // up for this copy of Spielwerk), 'access' (the site could not sign this browser in),
+    // 'conn' (signed in, but the room did not connect)
+    this.reason = '';
+    try {
+      const c = globalThis.window?.spielwerk;
+      if (!c || typeof c.use !== 'function' || c.configured === false) this.reason = 'host';
+      else {
+        const [room, user] = await Promise.all([c.use('room'), ask(() => c.use('user'))]);
+        this.room = room || null;
+        this.owner = !!(await ask(() => user?.isOwner?.()));
+        if (!this.room) this.reason = user ? 'conn' : 'access';
+      }
+    } catch { this.room = null; this.reason = this.reason || 'conn'; }
+    this.status = this.room ? 'ready' : 'off';
+    this.changed();
+    return !!this.room;
+  }
+
+  // what the online screen shows while online is off
+  offInfo() {
+    const o = T.online.off[this.reason] || T.online.off.access;
+    return { title: o.title, text: o.text, steps: o.steps || null };
+  }
+
+  me() {
+    const p = this.app.data.player;
+    return cleanPlayer({ name: p.name, color: p.color, skin: p.skin });
+  }
+
+  // ---------- rooms ----------
+  async create() {
+    await this.enter(newCode(), 'host');
+  }
+
+  async join(code) {
+    if (!validCode(code)) { this.fail(T.online.errors.badCode); return; }
+    await this.enter(code, 'guest');
+    this.later(() => { if (this.view === 'room' && this.role === 'guest' && !this.host()) { this.fail(T.online.errors.roomMissing); this.leave(); } }, JOIN_WAIT_MS);
+  }
+
+  async enter(code, role, { auto = false } = {}) {
+    if (!(await this.init())) { this.fail(this.offInfo().title); return; }
+    await this.leave(true);
+    this.error = ''; this.sendErr = false;
+    this.code = code; this.role = role; this.auto = auto;
+    try {
+      this.lobby = await this.room.join(`wb-${code.toLowerCase()}`);
+    } catch { this.fail(T.online.errors.transport); return; }
+    this.unsub = this.lobby.onPeers?.(() => this.onPeers());
+    this.st = { v: V, p: PROTOCOL, pid: this.pid, role, ...this.me(), ready: role === 'host' || auto, phase: 'lobby', t0: Date.now(), mode: this.app.data.last.online.mode };
+    this.view = 'room';
+    await this.push(true);
+    this.changed();
+  }
+
+  async leave(quiet = false) {
+    clearTimeout(this.searchT);
+    try { this.unsub?.(); } catch { /* gone */ }
+    try { await this.lobby?.leave?.(); } catch { /* gone */ }
+    this.unsub = null; this.lobby = null; this.code = ''; this.role = ''; this.auth = null; this.client = null; this.game = null;
+    this.view = 'hub';
+    if (!quiet) this.changed();
+  }
+
+  fail(msg) { this.error = msg; this.app.audio.play('error'); this.changed(); }
+
+  async push(force = false) {
+    if (!this.lobby) return;
+    const now = performance.now();
+    if (!force && now - this.lastSend < SEND_MS) { this.dirty = true; return; }
+    this.lastSend = now; this.dirty = false;
+    try { await this.lobby.presence(this.st); } catch (e) {
+      if (e?.code === 'invalid_argument') console.warn('Wabbelball: Präsenz zu gross');
+      else if (this.view !== 'play' && !this.sendErr) {
+        // refused or failed in the lobby: say so once, or the other player waits without knowing why
+        this.sendErr = true;
+        console.warn('Wabbelball: Präsenz nicht gesendet', e);
+        this.fail(T.online.errors.send(String(e?.code || e?.name || 'unbekannt')));
+      }
+    }
+  }
+
+  // the peers of the room with a valid Wabbelball presence, earliest first
+  peers() {
+    if (!this.lobby) return [];
+    let list = [];
+    try { list = this.lobby.peers(); } catch { return []; }
+    return list.filter((x) => x.presence && x.presence.v === V).map((x) => ({ peer: x.peer, me: !!x.sameTab, pr: x.presence }))
+      .sort((a, b) => (a.pr.t0 || 0) - (b.pr.t0 || 0) || String(a.peer).localeCompare(String(b.peer)));
+  }
+  host() { return this.peers().find((x) => x.pr.role === 'host' && !x.me) || null; }
+  others() { return this.peers().filter((x) => !x.me); }
+  opponent() {
+    if (this.role === 'host') return this.others().find((x) => x.pr.role === 'guest') || null;
+    return this.host();
+  }
+
+  onPeers() {
+    if (this.view === 'search') { this.matchmake(); return; }
+    const ps = this.peers();
+    // version check and full room
+    for (const x of ps) if (!x.me && x.pr.p !== PROTOCOL) { this.fail(T.online.errors.version); this.leave(); return; }
+    if (this.role === 'guest' && this.view === 'room') {
+      const guests = ps.filter((x) => x.pr.role === 'guest');
+      if (guests.length > 1 && !guests[0].me) { this.fail(T.online.errors.roomFull); this.leave(); return; }
+      const h = this.host();
+      if (h && h.pr.phase === 'play' && h.pr.game && !this.game) this.startGuest(h.pr.game);
+    }
+    if (this.role === 'host' && this.view === 'room' && this.auto) {
+      const g = this.opponent();
+      if (g && g.pr.ready && g.pr.phase === 'lobby') this.start();
+    }
+    this.changed();
+  }
+
+  setReady(on) { this.st.ready = !!on; this.push(true); this.changed(); }
+  setMode(mode) { this.st.mode = mode; this.app.data.last.online.mode = mode; this.app.store.save(); this.push(true); this.changed(); }
+
+  // ---------- search for an opponent ----------
+  async search() {
+    if (!(await this.init())) { this.fail(this.offInfo().title); return; }
+    await this.leave(true);
+    this.error = ''; this.sendErr = false;
+    try { this.lobby = await this.room.join('wb-lobby'); } catch { this.fail(T.online.errors.transport); return; }
+    this.unsub = this.lobby.onPeers?.(() => this.onPeers());
+    this.view = 'search';
+    this.st = { v: V, p: PROTOCOL, pid: this.pid, seek: 1, t0: Date.now(), ...this.me(), mode: this.app.data.last.online.mode };
+    await this.push(true);
+    this.changed();
+    this.searchT = setInterval(() => this.matchmake(), 700);
+  }
+
+  matchmake() {
+    if (this.view !== 'search' || !this.lobby) return;
+    const ps = this.peers().filter((x) => x.pr.seek === 1 && x.pr.p === PROTOCOL);
+    const meIdx = ps.findIndex((x) => x.me);
+    if (meIdx < 0) return;
+    const mine = ps[meIdx];
+    // an offer for me?
+    for (const x of ps) {
+      const o = x.pr.offer;
+      if (!x.me && o && o.to === mine.peer && validCode(o.code)) { clearInterval(this.searchT); this.enter(o.code, 'guest', { auto: true }); return; }
+    }
+    // pairs in order of arrival: 1st with 2nd, 3rd with 4th …; the first of a pair opens the room
+    if (meIdx % 2 === 0 && ps[meIdx + 1] && !this.st.offer) {
+      const code = newCode();
+      this.st.offer = { to: ps[meIdx + 1].peer, code };
+      this.push(true);
+      // give the other a moment to see the offer, then open the room
+      clearInterval(this.searchT);
+      this.later(() => { if (this.view === 'search') this.enter(code, 'host', { auto: true }); }, 1200);
+    }
+    this.changed();
+  }
+
+  searching() { return this.view === 'search' ? Math.max(0, this.peers().filter((x) => x.pr.seek === 1).length - 1) : 0; }
+
+  // ---------- the match ----------
+  start() {
+    if (this.role !== 'host' || this.game) return;
+    const g = this.opponent();
+    if (!g || !g.pr.ready || g.pr.phase !== 'lobby') return;
+    const mode = this.st.mode || 'standard';
+    this.finished = false; this.lostAt = 0;
+    const p = this.app.data;
+    const game = cleanGame({
+      id: newId(10), seed: freshSeed(), rules: rulesFor(mode === 'custom' ? 'standard' : mode), mode, map: p.player.map, ball: p.player.ball,
+      cos: [this.me(), cleanPlayer(g.pr)],
+    });
+    if (game.cos[1].color === game.cos[0].color) game.cos[1].color = game.cos[0].color === 'red' ? 'blue' : 'red';
+    this.game = game;
+    this.oppPid = g.pr.pid;
+    this.auth = new Authority({ rules: game.rules, seed: game.seed, meta: { mode, online: true, players: game.cos.map((c) => ({ ...c, kind: 'online' })), ball: game.ball, map: game.map } });
+    this.st.phase = 'play';
+    this.st.game = game;
+    this.st.snap = this.auth.snapshot();
+    this.push(true);
+    const auth = this.auth;
+    const driver = { m: auth.m, step: () => { auth.local(0, this.app.input.bits('any')); return auth.step(); } };
+    this.view = 'play';
+    this.app.startOnline({ game, side: 0, driver, net: this });
+  }
+
+  startGuest(raw) {
+    const game = cleanGame(raw);
+    if (!game) { this.fail(T.online.errors.cheat); return; }
+    this.game = game;
+    this.finished = false; this.lostAt = 0;
+    this.oppPid = this.host()?.pr.pid;
+    const c = (this.client = new PredictClient({ rules: game.rules, seed: game.seed, side: 1 }));
+    c.read = () => this.app.input.bits('any');
+    c.rtt = this.rtt || 150;
+    this.st.phase = 'play';
+    this.st.in = [];
+    this.push(true);
+    this.view = 'play';
+    this.app.startOnline({ game, side: 1, driver: c, net: this });
+  }
+
+  // every frame while online
+  frame() {
+    if (!this.lobby) return;
+    const now = performance.now();
+    if (this.view === 'play' && this.game) {
+      const opp = this.peers().find((x) => !x.me && x.pr.pid === this.oppPid);
+      this.watch(opp, now);
+      if (this.role === 'host' && this.auth) {
+        if (opp) {
+          const pr = opp.pr;
+          this.auth.input(1, cleanInputs(pr.in));
+          if (Array.isArray(pr.ping) && pr.ping.length === 2) this.st.pong = pr.ping;
+          this.measure(pr.hpong, now);
+        }
+        if (this.auth.over && !this.st.fin) {
+          this.st.fin = { sum: this.auth.summary(), w: this.auth.m.s.winner };
+          this.st.phase = 'end';
+          this.push(true);
+          this.app.finishOnline({ sum: this.auth.summary(), winner: this.auth.m.s.winner, replay: this.auth.replay({ title: `${this.game.cos[0].name} – ${this.game.cos[1].name}` }) });
+        } else if (now - this.lastSend >= SEND_MS) {
+          this.st.snap = this.auth.snapshot();
+          if (now - (this.pingAt || 0) > 500) { this.pingAt = now; this.st.hping = [++this.pingN, Math.round(now)]; }
+          this.push(true);
+        }
+      } else if (this.client) {
+        const c = this.client;
+        if (opp) {
+          const pr = opp.pr;
+          if (pr.snap) c.receive(pr.snap, now);
+          this.measure(pr.pong, now);
+          if (Array.isArray(pr.hping)) this.st.hpong = pr.hping;
+          if (pr.fin && !this.finished) {
+            this.finished = true;
+            const sum = cleanSummary(pr.fin.sum);
+            if (sum) this.app.finishOnline({ sum, winner: sum.winner, replay: null });
+          }
+        }
+        if (now - (this.pingAt || 0) > 500) { this.pingAt = now; this.st.ping = [++this.pingN, Math.round(now)]; c.dirty = true; }
+        if (c.dirty || (c.unacked.length && now - this.lastSend > 60) || now - this.lastSend > 200) {
+          c.dirty = false;
+          this.st.in = c.outbox();
+          this.push();
+        }
+      }
+      if (this.dirty) this.push();
+    } else if (this.dirty) this.push();
+  }
+
+  measure(pong, now) {
+    if (!Array.isArray(pong) || pong.length !== 2 || pong[0] === this.seenPong || pong[0] !== this.pingN) return;
+    this.seenPong = pong[0];
+    const r = now - pong[1];
+    if (r > 0 && r < 10000) {
+      this.rtt = this.rtt ? this.rtt * 0.8 + r * 0.2 : r;
+      if (this.client) this.client.rtt = this.rtt;
+    }
+  }
+
+  // the other player gone or silent: wait, then give up
+  watch(opp, now) {
+    const silent = this.client ? this.client.silence(now) > 3000 : false;
+    if (opp && !silent) {
+      if (this.lostAt) { this.lostAt = 0; this.app.toast(T.online.errors.reconnected); this.app.netState?.(''); }
+      return;
+    }
+    if (!this.lostAt) { this.lostAt = now; this.app.netState?.(T.online.errors.reconnecting); }
+    else if (now - this.lostAt > RECONNECT_MS && !this.finished) {
+      this.finished = true;
+      this.app.netState?.('');
+      this.app.abandonOnline(this.role === 'host' ? T.online.errors.left : T.online.hostLeft);
+    }
+  }
+
+  // after a match: back into the room for a rematch
+  backToRoom() {
+    this.game = null; this.auth = null; this.client = null; this.finished = false; this.lostAt = 0;
+    delete this.st.snap; delete this.st.fin; delete this.st.game; delete this.st.in;
+    this.st.phase = 'lobby';
+    this.st.ready = this.role === 'host' || this.auto;
+    this.view = this.lobby ? 'room' : 'hub';
+    this.push(true);
+    this.changed();
+  }
+
+  // what the lobby screen shows
+  lobbyInfo() {
+    const ps = this.peers(), mine = ps.find((x) => x.me), opp = this.opponent();
+    const row = (x, me) => x && { ...cleanPlayer(x.pr), role: x.pr.role, ready: !!x.pr.ready, me };
+    const players = [row(mine, true), row(opp, false)].filter(Boolean);
+    return { players, canStart: this.role === 'host' && !!opp && !!opp.pr.ready && opp.pr.phase === 'lobby', mode: (this.role === 'host' ? this.st.mode : this.host()?.pr.mode) || 'standard' };
+  }
+
+  // ping and connection quality for the display
+  quality() {
+    const ms = Math.round(this.rtt || 0);
+    const q = !ms ? 'ok' : ms < 90 ? 'good' : ms < 180 ? 'ok' : 'bad';
+    return { ms, q, text: ms ? T.online.ping(ms) : T.online.quality.ok };
+  }
+
+  destroy() {
+    for (const id of this.timers) clearTimeout(id);
+    clearInterval(this.searchT);
+    this.leave(true);
+    this.listeners.clear();
+  }
+}
+
+export const STEP_MS = 1000 / TICK_RATE;
