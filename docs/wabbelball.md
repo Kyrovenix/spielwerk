@@ -106,9 +106,31 @@ die längste gemessene Denkzeit eines Schritts lag bei etwa 1,6 ms (Zeitbudget 1
 ## Online
 
 **In Spielwerk** (`net/room.js`): über die Räume der Seite (`shared/backend.js`, Firebase Realtime Database). Der Gastgeber rechnet das Match
-(`net/authority.js`), der Gast schickt nur seine Tasten mit Schrittnummer und sagt seine Figur voraus
-(`net/client.js`, Vorhersage und Abgleich). Snapshots enthalten den vollständigen Zustand; JSON überträgt
-jede Zahl exakt, darum landet der Gast nach dem Abgleich genau im Zustand des Gastgebers. Private Räume mit
+(`net/authority.js`), der Gast schickt nur seine Tasten mit Schrittnummer und sagt das Match voraus
+(`net/client.js`, Vorhersage und Abgleich). Weil das Match deterministisch ist, schickt der Gastgeber keine
+Zustandsbilder, sondern das Protokoll der Tasten, die er benutzt hat (beide Seiten, mit Schrittnummer), seinen
+Schritt und einen Fingerabdruck des Zustands. Der Gast rechnet daraus genau das Match des Gastgebers nach
+(bestätigter Zustand) und vergleicht den Fingerabdruck; weicht er ab oder fehlt ein Stück Protokoll, bittet er um
+einen vollständigen Snapshot (JSON überträgt jede Zahl exakt). Der Gastgeber sendet sofort, wenn sich seine Tasten
+ändern oder eine Taste des Gastes zu spät kam, sonst fünfmal pro Sekunde; der Gast sofort bei einem Tastenwechsel,
+sonst viermal pro Sekunde. Während des Matches enthält die Präsenz nur, was der andere braucht (die
+Match-Einstellungen nur, bis der Gast sie hat).
+
+Takt des Gastes: Er läuft dem Gastgeber um etwa eine Übertragungszeit plus Reserve voraus, damit seine Tasten
+rechtzeitig ankommen. Die Uhr des Gastgebers schätzt er aus den schnellsten Nachrichten der letzten Sekunden.
+Schwankt eine Nachricht, hält er nicht an und springt nicht, sondern läuft bis zu 8 % schneller oder langsamer
+(`PredictClient.speed`, die Session übernimmt das). Der Gastgeber meldet, bei welchem seiner Schritte die letzte
+Nachricht des Gastes ankam; damit stellt der Gast seinen Vorsprung so ein, dass 9 von 10 Nachrichten mindestens
+3 Schritte zu früh ankommen. Korrekturen der Vorhersage (z. B. wenn der Gastgeber die Richtung wechselt) zeigt die
+Session nicht als Sprung, sondern als Versatz, der in wenigen Bildern ausläuft (`Session.smooth`). Verspätete Tasten
+(z. B. nach einem Aussetzer der Verbindung) spielt der Gastgeber ab dem nächsten Schritt mit ihren ursprünglichen
+Abständen nach (höchstens 8 Schritte zusätzliche Verzögerung, die sich in Tastenpausen wieder abbaut; die
+Sprungtaste wird dabei nie gekürzt); noch spätere kommen der Reihe nach, jede mindestens einen Schritt lang.
+
+Datenmenge (gemessen mit der Nachbildung in `tests/wabbelball-online-sim.test.mjs`): je Spieler etwa 9 Updates
+pro Sekunde mit rund 200 Zeichen, zusammen etwa 20 MB pro Stunde, die Firebase an die beiden Spieler ausliefert
+(mit vollständigen Snapshots vorher etwa 83 MB). Schickt Firebase jedes Update auch an den Absender zurück, ist es
+je das Doppelte. Private Räume mit
 Code, Gegnersuche über einen gemeinsamen Warteraum, Ping-Anzeige, Meldungen bei Verbindungsabbruch, 20 Sekunden
 Wartezeit auf eine Rückkehr. Voraussetzung: keine. Jeder Browser wird von Spielwerk unsichtbar als Gast
 (anonym) bei Firebase angemeldet; ein Konto braucht es nur für die Bestenliste. Jede Präsenz ist ein Eintrag
@@ -118,7 +140,8 @@ den Grund (`RoomNet.reason`): `access` (weder `room` noch `user`: die Gast-Anmel
 (`user` vorhanden, `room` nicht: Verbindung, z. B. VPN oder Schulnetz) oder `host` (für diese Kopie von
 Spielwerk sind keine Online-Dienste eingerichtet). Lehnt der Raum die Präsenz ab, meldet die Lobby das einmal
 mit dem Fehlercode. Der Online-Bildschirm erklärt, wie man Mitspieler einlädt (Link und Raumcode schicken).
-Datenmenge: Der Gastgeber sendet etwa 0,7 KB pro Snapshot, der Gast etwa 0,2 KB pro Eingabe-Paket.
+Seiten mit einer älteren Online-Version (Protokoll 1) und neue Seiten (Protokoll 2) spielen nicht zusammen; das
+Spiel meldet das und bittet beide, die Seite neu zu laden.
 Einschränkung: Weil der Gastgeber rechnet, hat er die Autorität; ein manipulierter Gastgeber-Browser könnte
 schummeln. Für faire Wettkämpfe ist der eigene Server gedacht. Wiederholungen von Online-Matches behält nur
 der Gastgeber (der Gast bekommt Ergebnis und Statistik).
@@ -153,18 +176,21 @@ Zufallsbelohnungen. Bestenliste in Spielwerk: Stufe und Erfahrung, bei Gleichsta
 ```sh
 node tests/wabbelball.test.mjs          # Physik, Regeln, Modi (25 Tests)
 node tests/wabbelball-systems.test.mjs  # KI, Wiederholungen, Statistik, Fortschritt, Speicher, Tasten, Training (16)
-node tests/wabbelball-net.test.mjs      # Protokoll, Online-Synchronität, Spielwerk-Räume, Server (16)
-npm test                                 # alle drei
+node tests/wabbelball-net.test.mjs      # Protokoll, Tastenprotokoll, Online-Synchronität, Spielwerk-Räume, Server (19)
+node tests/wabbelball-online-sim.test.mjs  # Online über eine nachgebildete Firebase-Verbindung (gut, wackelig,
+                                           # schlecht): Sprünge und Hänger beim Gast, Tasten, Datenmenge (3)
+npm test                                 # alle vier
 ```
 
 ## Bekannte Grenzen
 
 - Online in Spielwerk hängt von der Raum-Funktion der Seite ab; ein echter Test mit zwei angemeldeten Personen
   ist erst nach der Veröffentlichung möglich und wurde nicht automatisch durchgeführt.
-- Der Test „Spielwerk-Raum: Code erstellen, beitreten, …“ rechnet im Zeitraffer (etwa 5000 statt 75 Schritte pro
-  Sekunde). Der Gast bekommt dabei Bestätigungen zu selten, verliert Tastenwechsel und schafft seinen Aufschlag
-  nicht; muss er aufschlagen, endet das Match nicht und der Test schlägt fehl (etwa jeder zweite Lauf). Im echten
-  Takt (75 Schritte pro Sekunde) kamen in einem Kontrolllauf alle Tasten des Gastes rechtzeitig an.
+- Die Verbindungen in `tests/wabbelball-online-sim.test.mjs` sind nachgebildet (Verzögerung, Schwankungen,
+  Aussetzer); wie oft Firebase in Wirklichkeit stockt, hängt vom Netz der Spieler ab. Die Datenmenge pro Update
+  ist geschätzt (Inhalt gemessen, Hülle und Verschlüsselung angenommen).
+- Hat die Verbindung des Gastes einen Aussetzer, kommen seine Tasten verspätet beim Gastgeber an. Sie gehen nicht
+  verloren, wirken aber später; die eigene Figur des Gastes wird dann sichtbar (weich) zurückgeholt.
 - Der Gastgeber sieht Schläge sofort, der Gast erst nach Übertragung und Abgleich (einige Schritte später); das
   ist ein Vorteil für den Gastgeber. Ein einzelner Kontrolllauf KI gegen KI (gleiche Stärke) im echten Takt endete
   5:0 für den Gastgeber, dieselben KIs spielten offline 3:5; das ist ein Hinweis, kein Beweis. Fairer ist der

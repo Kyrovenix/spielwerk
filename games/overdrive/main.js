@@ -260,6 +260,9 @@ export function mount(root, ctx = {}) {
       if (!e.remote) continue;
       const p = peers.find((x) => x.peer === e.peer);
       if (!p) { e.mesh.visible = false; continue; }
+      // only a new update replaces the state; in between the car drives on with it (race.js, applyRemote)
+      if (p.st === e.netSrc) continue;
+      e.netSrc = p.st;
       const st = decodeState(p.st);
       if (st) { e.netState = st; e.progress = st.progress; e.lap = st.lap; if (st.finished && !e.finished) { e.finished = true; e.finishT = st.finishT; } }
     }
@@ -271,7 +274,7 @@ export function mount(root, ctx = {}) {
       for (const b of bots) {
         let e = race.entrants.find((x) => x.mirror === k);
         if (!e) { const car = CARS[(k * 17 + 5) % CARS.length]; e = race.addEntrant({ name: 'Bot ' + (k + 1), carId: car.id, isHuman: false, remote: true }); e.remote = true; e.car.remote = true; e.mirror = k; e.car.place(race.track.startS, 0, 0); }
-        const st = decodeState(b.concat([0])); e.netState = st; e.progress = st.progress; e.lap = st.lap; e.finished = st.finished;
+        if (b !== e.netSrc) { e.netSrc = b; const st = decodeState(b.concat([0])); e.netState = st; e.progress = st.progress; e.lap = st.lap; e.finished = st.finished; }
         k++;
       }
     }

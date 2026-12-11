@@ -86,7 +86,7 @@ function netMatch({ delay = 50, jitter = 20, loss = 0.05, seed = 11, mode = 'qui
   const toHost = [], toGuest = [];
   const send = (q, at, msg) => { if (r() >= loss) q.push({ at: at + delay + r() * jitter, msg: JSON.parse(JSON.stringify(msg)) }); };
   const dt = 1000 / 75;
-  let now = 0, guestSteps = 0, mispredict = 0, compared = 0;
+  let now = 0, guestSteps = 0, mispredict = 0, compared = 0, acc = 0;
   const hostPos = new Map();
   let lastSend = -1e9;
   for (let i = 0; i < 75 * 600 && !auth.over; i++) {
@@ -100,9 +100,9 @@ function netMatch({ delay = 50, jitter = 20, loss = 0.05, seed = 11, mode = 'qui
     for (const q of [toHost, toGuest]) q.sort((a, b) => a.at - b.at);
     while (toHost.length && toHost[0].at <= now) auth.input(1, P.cleanInputs(toHost.shift().msg));
     while (toGuest.length && toGuest[0].at <= now) cli.receive(toGuest.shift().msg, now);
-    // guest
-    cli.step(now);
-    guestSteps++;
+    // guest: like Session, steps at the speed the client asks for (a little faster or slower)
+    acc += cli.speed(now);
+    while (acc >= 1) { acc -= 1; cli.step(now); guestSteps++; }
     if (cli.dirty || (cli.unacked.length && now - lastSend > 50) || now - lastSend > 200) { cli.dirty = false; lastSend = now; send(toHost, now, cli.outbox()); }
     // how well does the guest know where it is itself? compare later with the host
     const t = cli.m.s.tick;
@@ -114,7 +114,7 @@ function netMatch({ delay = 50, jitter = 20, loss = 0.05, seed = 11, mode = 'qui
   // the last snapshot brings the guest to the end state of the authority
   const fin = auth.snapshot();
   cli.receive(fin, now + 1);
-  cli.reconcile();
+  cli.repredict();
   // the guest's state at the final step of the authority, rebuilt from the snapshot it received
   const check = new Match(rules, { seed });
   check.setState(P.decodeState(fin.st));
@@ -149,6 +149,109 @@ await test('Autorität: späte Eingaben werden sofort genutzt, ferne Zukunft wir
   ok(a.queue[1].length === 1 && a.queue[1][0][0] <= a.m.s.tick + 150, 'ferne Zukunft begrenzt, doppelte Nummer ignoriert');
 });
 
+await test('Autorität: verspätete Tasten behalten ihre Abstände, danach wieder pünktlich', () => {
+  const a = new Authority({ rules: R.rulesFor('quick'), seed: 2 });
+  for (let i = 0; i < 300; i++) a.step(); // step 300
+  // jump for 12 steps from step 295 on: both changes come together, 6 steps late
+  a.input(1, [[1, 295, 4], [2, 307, 0]]);
+  const used = [];
+  for (let i = 0; i < 30; i++) { a.step(); used.push(a.cur[1]); }
+  ok(used[0] === 4, 'ab dem nächsten Schritt');
+  ok(used.filter((k) => k === 4).length === 12, `Sprungtaste ${used.filter((k) => k === 4).length} statt 12 Schritte gehalten`);
+  // far too late (more than LATE_MAX): every change still gets at least one step, in order
+  a.input(1, [[3, 100, 1], [4, 101, 2], [5, 102, 0]]);
+  const seen = [];
+  for (let i = 0; i < 6; i++) { a.step(); seen.push(a.cur[1]); }
+  ok(seen.slice(0, 3).join() === '1,2,0', `alle drei Tasten nacheinander: ${seen.join()}`);
+  // after a pause the next key is used exactly at its step again
+  const at = a.m.s.tick + 40;
+  a.input(1, [[6, at, 2]]);
+  while (a.m.s.tick < at - 1) { a.step(); ok(a.cur[1] === 0, 'noch nicht'); }
+  a.step();
+  ok(a.m.s.tick === at && a.cur[1] === 2, 'pünktlich');
+});
+
+// the host's message in a Spielwerk room, as net/room.js builds it
+const hostMsg = (a, base, need = 0) => {
+  const L = a.changesSince(base);
+  const p = { T: a.m.s.tick, F: base, L: L || [], H: a.m.hash(), a: a.seq[1] };
+  if (!L || need) { p.S = a.snapshot(); p.F = p.T; p.L = []; }
+  return p;
+};
+
+await test('Tastenprotokoll: Gast rechnet aus Protokoll und Fingerabdruck exakt das Match des Gastgebers (80 ms, +40 ms Schwankung)', () => {
+  const rules = R.rulesFor('quick'), seed = 17, r = rng(5);
+  const auth = new Authority({ rules, seed });
+  const cli = new PredictClient({ rules, seed, side: 1 });
+  const hostAi = new AIController(0, { skill: 2.5, seed: 8, budgetMs: Infinity }), guestAi = new AIController(1, { skill: 2.5, seed: 9, budgetMs: Infinity });
+  cli.read = () => guestAi.input(cli.m);
+  cli.rtt = 180;
+  // one stream per direction (in order, like the connection to Firebase); a presence shows only the newest message
+  const pipe = () => ({ q: [], last: 0, send(at, msg) { this.last = Math.max(this.last, at + 80 + r() * 40); this.q.push({ at: this.last, msg: JSON.parse(JSON.stringify(msg)) }); }, take(now) { let m = null; while (this.q.length && this.q[0].at <= now) m = this.q.shift().msg; return m; } });
+  const toHost = pipe(), toGuest = pipe();
+  let now = 0, base = 0, need = 0, hostSent = -1e9, guestSent = -1e9, changed = -1, bytes = 0, n = 0;
+  for (let i = 0; i < 75 * 600 && !auth.over; i++) {
+    now += 1000 / 75;
+    auth.local(0, hostAi.input(auth.m));
+    auth.step();
+    const g = toHost.take(now);
+    if (g) { auth.input(1, P.cleanInputs(g.in)); if (g.b > base) { base = g.b; auth.trimLog(base); } need = g.need ? 1 : 0; }
+    if (auth.changed[0] !== changed || need ? now - hostSent >= 30 : now - hostSent >= 200) {
+      changed = auth.changed[0]; hostSent = now;
+      const msg = hostMsg(auth, base, need);
+      bytes += JSON.stringify(msg).length; n++;
+      toGuest.send(now, msg);
+    }
+    const h = toGuest.take(now);
+    if (h) cli.receiveLog(h, now);
+    cli.step(now);
+    if (cli.dirty || now - guestSent >= 250) { cli.dirty = false; guestSent = now; toHost.send(now, { in: cli.outbox(), k: cli.m.s.tick, b: cli.baseT, need: cli.need }); }
+  }
+  ok(auth.over, 'Match zu Ende');
+  // the last message brings the guest exactly to the authority's end
+  cli.receiveLog(hostMsg(auth, base), now + 500);
+  ok(cli.mismatches === 0, `Fingerabdruck ${cli.mismatches} Mal verschieden`);
+  ok(cli.baseT === auth.m.s.tick && cli.base.hash() === auth.m.hash(), 'Gast hat exakt den Endzustand');
+  ok(cli.base.s.score.join() === auth.m.s.score.join() && cli.base.over, 'gleiches Ergebnis');
+  const perSec = (bytes / n) * (n / (now / 1000));
+  ok(perSec < 1200, `zu viele Daten vom Gastgeber: ${perSec.toFixed(0)} Zeichen pro Sekunde`);
+  return `Stand ${auth.m.s.score.join(':')}, ${n} Nachrichten des Gastgebers, ${(bytes / n).toFixed(0)} Zeichen im Schnitt, ${perSec.toFixed(0)} Zeichen/s`;
+});
+
+await test('Tastenprotokoll: Lücke oder falscher Fingerabdruck → Gast fragt nach einem Snapshot und ist danach wieder exakt', () => {
+  const rules = R.rulesFor('quick'), seed = 3;
+  const auth = new Authority({ rules, seed });
+  const cli = new PredictClient({ rules, seed, side: 1 });
+  const keys = [0, 1, 1, 4, 0, 2, 2, 6, 0];
+  let now = 0;
+  const run = (steps) => { for (let i = 0; i < steps; i++) { now += 1000 / 75; auth.local(0, keys[(auth.m.s.tick >> 4) % keys.length]); auth.step(); } };
+  run(300);
+  cli.receiveLog(hostMsg(auth, 0), now);
+  ok(cli.baseT === auth.m.s.tick && cli.base.hash() === auth.m.hash() && !cli.need, 'Protokoll von Anfang an');
+  // something changed the guest's match (it can not happen, but if): the fingerprint shows it
+  cli.base.p.ball.x += 1;
+  run(20);
+  cli.receiveLog(hostMsg(auth, cli.baseT), now);
+  ok(cli.mismatches === 1 && cli.need === 1, 'Abweichung erkannt, Snapshot erbeten');
+  run(5);
+  cli.receiveLog(hostMsg(auth, cli.baseT, 1), now);
+  ok(!cli.need && cli.base.hash() === auth.m.hash(), 'mit dem Snapshot wieder exakt');
+  // the host no longer has the log back to the guest's step (it was trimmed): it sends a snapshot
+  const old = cli.baseT;
+  run(40);
+  auth.trimLog(auth.m.s.tick - 5);
+  const msg = hostMsg(auth, old);
+  ok(msg.S && msg.L.length === 0, 'Gastgeber schickt einen Snapshot statt des Protokolls');
+  cli.receiveLog(msg, now);
+  ok(cli.baseT === auth.m.s.tick && cli.base.hash() === auth.m.hash(), 'wieder exakt');
+  // a message whose log starts after the guest's step: ask
+  run(10);
+  const gap = hostMsg(auth, cli.baseT);
+  gap.F = cli.baseT + 3;
+  cli.receiveLog(gap, now);
+  ok(cli.need === 1, 'Lücke erkannt');
+});
+
 await test('Wiederholung aus der Autorität spielt das Online-Match exakt nach', async () => {
   const { auth } = netMatch({ seed: 31 });
   const { ReplayPlayer } = await import(W + 'core/replay.js');
@@ -162,7 +265,9 @@ function fakeRoomHub() {
   const rooms = new Map();
   let n = 0;
   return {
+    sent: new Map(), // member -> [presence updates, characters]
     async use() {
+      const hub = this;
       return {
         async join(name) {
           const peer = `p${++n}`;
@@ -173,7 +278,11 @@ function fakeRoomHub() {
           const notify = () => setTimeout(() => { for (const m of r.members.values()) for (const cb of m.cbs) cb(); }, 5);
           notify();
           return {
-            async presence(st) { const s = JSON.stringify(st); if (s.length > 4096) { const e = new Error('too big'); e.code = 'invalid_argument'; throw e; } me.presence = JSON.parse(s); notify(); },
+            async presence(st) {
+              const s = JSON.stringify(st); if (s.length > 4096) { const e = new Error('too big'); e.code = 'invalid_argument'; throw e; }
+              const c = hub.sent.get(peer) || [0, 0]; c[0]++; c[1] += s.length; hub.sent.set(peer, c);
+              me.presence = JSON.parse(s); notify();
+            },
             peers() { return [...r.members.values()].map((m) => ({ peer: m.peer, presence: m.presence, sameTab: m === me })); },
             onPeers(cb) { me.cbs.add(cb); return () => me.cbs.delete(cb); },
             async leave() { r.members.delete(peer); notify(); },
@@ -196,8 +305,9 @@ function fakeApp(name, events) {
   };
 }
 
-await test('Spielwerk-Raum: Code erstellen, beitreten, bereit, Start, Snapshots, Ende', async () => {
-  globalThis.window = { spielwerk: fakeRoomHub() };
+await test('Spielwerk-Raum: Code erstellen, beitreten, bereit, Start, Tastenprotokoll, Ende (im echten Takt)', async () => {
+  const hub = fakeRoomHub();
+  globalThis.window = { spielwerk: hub };
   const { RoomNet } = await import(W + 'net/room.js');
   const eh = [], eg = [];
   const host = new RoomNet(fakeApp('Ana', eh)), guest = new RoomNet(fakeApp('Ben', eg));
@@ -219,20 +329,36 @@ await test('Spielwerk-Raum: Code erstellen, beitreten, bereit, Start, Snapshots,
   const ha = new AIController(0, { skill: 2.5, seed: 5, budgetMs: Infinity }), ga = new AIController(1, { skill: 2.5, seed: 6, budgetMs: Infinity });
   host.app.input.bits = () => ha.input(hd.m);
   gd.read = () => ga.input(gd.m);
-  for (let i = 0; i < 75 * 240 && !hd.m.over; i++) {
-    hd.step();
-    host.frame();
-    guest.frame();
-    gd.step();
-    if (i % 6 === 0) await wait(1);
-  }
-  for (let i = 0; i < 20; i++) { host.frame(); await wait(10); guest.frame(); }
-  ok(hd.m.over, 'Match zu Ende');
-  ok(eh.some((e) => e[0] === 'finish') && eg.some((e) => e[0] === 'finish'), 'beide haben das Ergebnis');
-  const hf = eh.find((e) => e[0] === 'finish')[1], gf = eg.find((e) => e[0] === 'finish')[1];
-  ok(hf === gf, `gleiches Ergebnis ${hf} / ${gf}`);
-  await host.leave(); await guest.leave();
-  return `Ergebnis ${hf}`;
+  // 75 steps per second on a clock of its own: the guest's timing and the presence updates follow
+  // the clock, so the match runs as in the browser, only faster
+  const realPerf = globalThis.performance;
+  let vnow = realPerf.now();
+  const setClock = (v) => Object.defineProperty(globalThis, 'performance', { value: v, configurable: true, writable: true });
+  setClock({ now: () => vnow });
+  const before = new Map([...hub.sent].map(([k, v]) => [k, [...v]]));
+  let t0 = vnow, hf, gf;
+  try {
+    for (let i = 0; i < 75 * 300 && !hd.m.over; i++) {
+      vnow += 1000 / 75;
+      hd.step();
+      host.frame();
+      guest.frame();
+      gd.step();
+      if (i % 3 === 0) await wait(0);
+    }
+    const secs = (vnow - t0) / 1000;
+    for (let i = 0; i < 20; i++) { vnow += 100; host.frame(); await wait(10); guest.frame(); }
+    ok(hd.m.over, 'Match zu Ende');
+    ok(eh.some((e) => e[0] === 'finish') && eg.some((e) => e[0] === 'finish'), 'beide haben das Ergebnis');
+    hf = eh.find((e) => e[0] === 'finish')[1]; gf = eg.find((e) => e[0] === 'finish')[1];
+    ok(hf === gf, `gleiches Ergebnis ${hf} / ${gf}`);
+    ok(guest.client.mismatches === 0, 'Fingerabdrücke immer gleich');
+    // data: per second and per player (each update is downloaded by the other player)
+    const rate = [...hub.sent].map(([k, v]) => { const b = before.get(k) || [0, 0]; return [(v[0] - b[0]) / secs, (v[1] - b[1]) / secs]; });
+    for (const [n, chars] of rate) ok(n < 14 && chars < 3500, `zu viele Updates: ${n.toFixed(1)} pro Sekunde, ${chars.toFixed(0)} Zeichen pro Sekunde`);
+    await host.leave(); await guest.leave();
+    return `Ergebnis ${hf}, Updates pro Sekunde ${rate.map((x) => `${x[0].toFixed(1)} (${x[1].toFixed(0)} Zeichen)`).join(' / ')}`;
+  } finally { setClock(realPerf); }
 });
 
 await test('Spielwerk-Raum: unbekannter Code, voller Raum, falsche Version', async () => {

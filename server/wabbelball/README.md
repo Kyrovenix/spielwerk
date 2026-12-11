@@ -111,7 +111,11 @@ CMD ["node", "server/wabbelball/server.mjs"]
   gewinnt der andere.
 - **Wiederholung:** Am Ende bekommen beide Spieler die vollständige Wiederholung (alle Tastenwechsel).
 
-## Protokoll (Version 1, JSON-Nachrichten)
+## Protokoll (Version 2, JSON-Nachrichten)
+
+Die Nachrichten des Servers sind dieselben wie in Version 1; die Nummer stieg, weil sich das Protokoll der
+Spielwerk-Räume änderte (Tastenprotokoll statt Snapshots, siehe `docs/wabbelball.md`, Online). Browser und Server
+müssen dieselbe Version haben.
 
 Client → Server: `hello {v, player, resume?}`, `create {mode}`, `join {code}`, `seek {mode}`, `leave`,
 `ready {on}`, `mode {mode}`, `start`, `back`, `in {list: [[seq, tick, keys], ...]}`, `ping {n, c}`.

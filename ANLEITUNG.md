@@ -160,7 +160,7 @@ links bei **Summary** kurz beschreiben, was du geändert hast, dann **Commit to 
 | Dienst | Grenze (gratis) | Was das für Spielwerk heisst |
 |---|---|---|
 | Firestore | 50'000 Lesezugriffe und 20'000 Schreibzugriffe pro Tag, 1 GB Speicher | Ein Seitenaufruf liest etwa 20 Dokumente. Mit 15 Leuten bleibt ihr weit darunter. |
-| Realtime Database (Online) | 100 gleichzeitige Verbindungen, 10 GB Download pro Monat | Wabbelball zu zweit braucht etwa 100 MB pro Stunde: grob 100 Stunden Online-Spiel im Monat, Overdrive zu viert eher 25 Stunden. |
+| Realtime Database (Online) | 100 gleichzeitige Verbindungen, 10 GB Download pro Monat | Wabbelball zu zweit braucht etwa 20 bis 40 MB pro Stunde: über 200 Stunden Online-Spiel im Monat. Overdrive zu zweit etwa 50 bis 100 MB pro Stunde (100 bis 200 Stunden), zu viert etwa 250 bis 350 MB (rund 30 Stunden). |
 | E-Mails | 1000 Bestätigungs-Mails und 150 „Passwort vergessen“-Mails pro Tag | Reicht locker. |
 | GitHub Pages | etwa 100 GB Datenverkehr pro Monat | Spielwerk ist rund 10 MB gross: tausende Besuche im Monat. |
 

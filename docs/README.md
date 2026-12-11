@@ -9,6 +9,6 @@
 Tests (Node 18 oder neuer, ohne Abhängigkeiten):
 
 ```sh
-npm test                                   # die drei Wabbelball-Testdateien
+npm test                                   # die vier Wabbelball-Testdateien
 node tests/<spiel>.test.mjs                # die Tests der anderen Spiele
 ```

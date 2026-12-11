@@ -1,8 +1,12 @@
 // Live online races through Spielwerk's rooms (shared/backend.js, window.spielwerk). Everything travels in presence:
 // lobby settings (host), each player's car and race state, hits and finish times.
 // Bots are simulated by the host and mirrored to the guests.
+// Every update is downloaded by every player in the room, so updates go out at most 20 times per
+// second, and during a race (once everybody has started) without the lobby details nobody reads then.
 import { clamp } from './util.js';
 
+const SEND_MS = 45; // about 20 updates per second (every third frame at 60 frames per second)
+const HIT_KEEP_MS = 3000; // a hit stays in the presence this long (the others see it within a few updates)
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const newCode = () => Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
 
@@ -10,7 +14,7 @@ export class Online {
   constructor() {
     this.room = null; this.lobby = null; this.code = ''; this.host = false; this.me = null;
     this.status = 'idle'; // idle | wait | ready | off
-    this.listeners = new Set(); this.state = {}; this.hitN = 0; this.lastSend = 0; this.hits = []; this.seenHits = new Map();
+    this.listeners = new Set(); this.state = {}; this.hitN = 0; this.lastSend = 0; this.hits = []; this.hitAt = []; this.seenHits = new Map();
   }
   async init() {
     if (this.status !== 'idle') return this.status === 'ready';
@@ -37,6 +41,7 @@ export class Online {
     this.emit();
   }
   async leave() {
+    clearTimeout(this.later); this.later = 0;
     try { this.unsub?.(); await this.lobby?.leave(); } catch { /* gone */ }
     this.lobby = null; this.code = ''; this.host = false; this.unsub = null;
   }
@@ -44,11 +49,27 @@ export class Online {
   async push(force) {
     if (!this.lobby) return;
     const now = performance.now();
-    if (!force && now - this.lastSend < 50) { this.dirty = true; return; }
+    if (!force && now - this.lastSend < SEND_MS) {
+      // too soon: goes out with the next frame of a race, or else by itself a moment later (lobby)
+      this.dirty = true;
+      if (!this.later) this.later = setTimeout(() => { this.later = 0; this.flush(); }, SEND_MS - (now - this.lastSend) + 1);
+      return;
+    }
     this.lastSend = now; this.dirty = false;
-    try { await this.lobby.presence(this.state); } catch (e) { if (e?.code === 'invalid_argument') console.warn('Präsenz zu gross', e.message); }
+    try { await this.lobby.presence(this.wire(now)); } catch (e) { if (e?.code === 'invalid_argument') console.warn('Präsenz zu gross', e.message); }
   }
-  flush() { if (this.dirty) this.push(true); }
+  // what goes over the network: during a race, once all others have started (and read the cars and
+  // paints at their start), without paint, ready flag and race settings; hits only while they are new
+  wire(now) {
+    const s = this.state;
+    const hits = this.hits.filter((h, i) => now - this.hitAt[i] < HIT_KEEP_MS);
+    const o = { ...s, hits };
+    if (!hits.length) delete o.hits;
+    if (s.phase === 'race' && this.others().every((p) => p.phase === 'race')) { delete o.paint; delete o.ready; delete o.cfg; }
+    return o;
+  }
+  // an update that had to wait goes out as soon as the interval allows (not every frame)
+  flush() { if (this.dirty && performance.now() - this.lastSend >= SEND_MS) this.push(true); }
   peers() {
     if (!this.lobby) return [];
     return this.lobby.peers().filter((p) => p.presence && p.presence.v === 1).map((p) => ({ peer: p.peer, me: p.sameTab, ...p.presence }));
@@ -71,8 +92,9 @@ export class Online {
   sendHit(target, dir) {
     this.hitN++;
     this.hits.push({ t: target, n: this.hitN, x: Math.round(dir[0] * 100) / 100, z: Math.round(dir[1] * 100) / 100 });
-    if (this.hits.length > 6) this.hits.shift();
-    this.state.hits = this.hits; this.push(true);
+    this.hitAt.push(performance.now());
+    if (this.hits.length > 6) { this.hits.shift(); this.hitAt.shift(); }
+    this.push(true);
   }
   // new hits addressed to `target` from any peer
   takeHits(target) {

@@ -1,9 +1,15 @@
 // Online matches inside Spielwerk, through the site's rooms (window.spielwerk.use('room'), see
 // shared/backend.js). Everybody who opens Spielwerk can play online, no account needed.
-// Each player's state travels as its presence (at most a few KB, about 25 updates per second):
+// Each player's state travels as its presence (every update is downloaded by the other player, so
+// it is kept small and is only sent when something changed):
 //   lobby:  name, look, role (host/guest), ready
-//   match:  host: settings of the match, snapshots of the authority, the end result
-//           guest: its key changes [seq, tick, keys] until the host confirms them
+//   match:  host: settings of the match (until the guest has them), the log of the keys the
+//                 authority used, its step and a fingerprint (net/client.js), a snapshot only when
+//                 the guest asks for one, the end result. Sent at once when the host's keys
+//                 change or a key of the guest came late, otherwise 5 times per second.
+//           guest: its key changes [seq, tick, keys] until the host confirms them, its step, the
+//                 step up to which it has the host's log. Sent at once on a key change, otherwise
+//                 4 times per second.
 //   both:   ping and pong to measure the round trip
 // The host runs the authority (net/authority.js), the guest predicts (net/client.js).
 // Private rooms are named "wb-<code>", the search for an opponent meets in "wb-lobby".
@@ -16,7 +22,12 @@ import { TICK_RATE } from '../core/constants.js';
 import { T } from '../data/texts.js';
 
 const V = 'wb1';
-const SEND_MS = 40; // at most 25 presence updates per second
+const SEND_MS = 40; // lobby: at most 25 presence updates per second
+const HOST_SOON_MS = 30; // match: the host's key changes go out after at most this long
+const HOST_BEAT_MS = 200; // … and otherwise this often
+const GUEST_SOON_MS = 16;
+const GUEST_BEAT_MS = 250;
+const END_BEAT_MS = 1000; // after the end of a match
 const RECONNECT_MS = 20000;
 const JOIN_WAIT_MS = 7000;
 
@@ -124,12 +135,30 @@ export class RoomNet {
 
   fail(msg) { this.error = msg; this.app.audio.play('error'); this.changed(); }
 
+  // What goes over the network: in the lobby the whole state; during a match only what the other
+  // player needs (names and looks are part of the match settings).
+  wire() {
+    const s = this.st;
+    if (this.view !== 'play' || !this.game) return s;
+    const o = { v: s.v, p: s.p, pid: s.pid, role: s.role, phase: s.phase, g: this.game.id, ...this.play };
+    if (this.role === 'host') {
+      if (!this.guestOn) o.game = s.game;
+      if (s.fin) o.fin = s.fin;
+      if (s.pong) o.pong = s.pong;
+      if (s.hping) o.hping = s.hping;
+    } else {
+      if (s.ping) o.ping = s.ping;
+      if (s.hpong) o.hpong = s.hpong;
+    }
+    return o;
+  }
+
   async push(force = false) {
     if (!this.lobby) return;
     const now = performance.now();
     if (!force && now - this.lastSend < SEND_MS) { this.dirty = true; return; }
     this.lastSend = now; this.dirty = false;
-    try { await this.lobby.presence(this.st); } catch (e) {
+    try { await this.lobby.presence(this.wire()); } catch (e) {
       if (e?.code === 'invalid_argument') console.warn('Wabbelball: Präsenz zu gross');
       else if (this.view !== 'play' && !this.sendErr) {
         // refused or failed in the lobby: say so once, or the other player waits without knowing why
@@ -231,13 +260,14 @@ export class RoomNet {
     this.game = game;
     this.oppPid = g.pr.pid;
     this.auth = new Authority({ rules: game.rules, seed: game.seed, meta: { mode, online: true, players: game.cos.map((c) => ({ ...c, kind: 'online' })), ball: game.ball, map: game.map } });
+    this.resetPlay();
     this.st.phase = 'play';
     this.st.game = game;
-    this.st.snap = this.auth.snapshot();
+    this.view = 'play';
+    this.hostPlay();
     this.push(true);
     const auth = this.auth;
     const driver = { m: auth.m, step: () => { auth.local(0, this.app.input.bits('any')); return auth.step(); } };
-    this.view = 'play';
     this.app.startOnline({ game, side: 0, driver, net: this });
   }
 
@@ -246,15 +276,46 @@ export class RoomNet {
     if (!game) { this.fail(T.online.errors.cheat); return; }
     this.game = game;
     this.finished = false; this.lostAt = 0;
-    this.oppPid = this.host()?.pr.pid;
+    const h = this.host();
+    this.oppPid = h?.pr.pid;
+    this.resetPlay();
     const c = (this.client = new PredictClient({ rules: game.rules, seed: game.seed, side: 1 }));
     c.read = () => this.app.input.bits('any');
     c.rtt = this.rtt || 150;
+    // the host's presence that brought the match already carries its first step and log
+    if (h && h.pr.g === game.id) { this.lastOppPr = h.pr; c.receiveLog(h.pr, performance.now()); }
     this.st.phase = 'play';
-    this.st.in = [];
-    this.push(true);
     this.view = 'play';
+    this.guestPlay();
+    this.push(true);
     this.app.startOnline({ game, side: 1, driver: c, net: this });
+  }
+
+  resetPlay() {
+    this.play = {};
+    this.guestOn = false; this.guestBase = 0; this.lastNeed = 0;
+    this.lastOppPr = null; this.gotK = null; this.sentHost = -1; this.sentLate = 0; this.sentGame = true;
+    this.pongDue = false;
+  }
+
+  // the host's part of its presence during a match
+  hostPlay() {
+    const a = this.auth, T = a.m.s.tick;
+    const L = a.changesSince(this.guestBase);
+    const p = { T, F: this.guestBase, L: L || [], H: a.m.hash(), a: a.seq[1] };
+    if (this.gotK) p.K = this.gotK;
+    // a snapshot while the guest asks for one (its log does not fit any more, or the fingerprint differed)
+    if (!L || this.lastNeed) { p.S = a.snapshot(); p.F = T; p.L = []; }
+    this.play = p;
+    this.sentHost = a.changed[0]; this.sentLate = a.late[1]; this.pongDue = false;
+  }
+
+  // the guest's part of its presence during a match
+  guestPlay() {
+    const c = this.client;
+    this.play = { in: c.outbox(), k: c.m.s.tick, b: c.baseT };
+    if (c.need) this.play.need = c.need;
+    this.pongDue = false;
   }
 
   // every frame while online
@@ -265,40 +326,58 @@ export class RoomNet {
       const opp = this.peers().find((x) => !x.me && x.pr.pid === this.oppPid);
       this.watch(opp, now);
       if (this.role === 'host' && this.auth) {
-        if (opp) {
-          const pr = opp.pr;
-          this.auth.input(1, cleanInputs(pr.in));
-          if (Array.isArray(pr.ping) && pr.ping.length === 2) this.st.pong = pr.ping;
+        const a = this.auth;
+        if (opp && opp.pr !== this.lastOppPr) {
+          // a new message of the guest
+          const pr = (this.lastOppPr = opp.pr);
+          if (pr.g === this.game.id) {
+            this.guestOn = true;
+            a.input(1, cleanInputs(pr.in));
+            // tells the guest how early its message came (its step when sent, ours when it arrived)
+            if (Number.isInteger(pr.k)) this.gotK = [pr.k, a.m.s.tick];
+            if (Number.isInteger(pr.b) && pr.b > this.guestBase && pr.b <= a.m.s.tick) { this.guestBase = pr.b; a.trimLog(pr.b); }
+            this.lastNeed = pr.need ? 1 : 0;
+          }
+          if (Array.isArray(pr.ping) && pr.ping.length === 2 && pr.ping[0] !== this.st.pong?.[0]) { this.st.pong = pr.ping; this.pongDue = true; }
           this.measure(pr.hpong, now);
         }
-        if (this.auth.over && !this.st.fin) {
-          this.st.fin = { sum: this.auth.summary(), w: this.auth.m.s.winner };
+        if (a.over && !this.st.fin) {
+          this.st.fin = { sum: a.summary(), w: a.m.s.winner };
           this.st.phase = 'end';
+          this.hostPlay();
           this.push(true);
-          this.app.finishOnline({ sum: this.auth.summary(), winner: this.auth.m.s.winner, replay: this.auth.replay({ title: `${this.game.cos[0].name} – ${this.game.cos[1].name}` }) });
-        } else if (now - this.lastSend >= SEND_MS) {
-          this.st.snap = this.auth.snapshot();
-          if (now - (this.pingAt || 0) > 500) { this.pingAt = now; this.st.hping = [++this.pingN, Math.round(now)]; }
-          this.push(true);
+          this.app.finishOnline({ sum: a.summary(), winner: a.m.s.winner, replay: a.replay({ title: `${this.game.cos[0].name} – ${this.game.cos[1].name}` }) });
+        } else {
+          if (now - (this.pingAt || 0) > 500) { this.pingAt = now; this.st.hping = [++this.pingN, Math.round(now)]; this.pongDue = true; }
+          // soon: own keys changed, a key of the guest came late, an answer is due, the guest needs the settings no more
+          const soon = a.changed[0] !== this.sentHost || a.late[1] !== this.sentLate || this.pongDue
+            || this.lastNeed || (this.guestOn && this.sentGame);
+          const wait = this.st.fin ? END_BEAT_MS : soon ? HOST_SOON_MS : HOST_BEAT_MS;
+          if (now - this.lastSend >= wait && a.m.s.tick !== this.play.T) {
+            this.hostPlay();
+            this.sentGame = !this.guestOn;
+            this.push(true);
+          }
         }
       } else if (this.client) {
         const c = this.client;
-        if (opp) {
-          const pr = opp.pr;
-          if (pr.snap) c.receive(pr.snap, now);
+        if (opp && opp.pr !== this.lastOppPr) {
+          const pr = (this.lastOppPr = opp.pr);
+          if (pr.g === this.game.id) c.receiveLog(pr, now);
           this.measure(pr.pong, now);
-          if (Array.isArray(pr.hping)) this.st.hpong = pr.hping;
+          if (Array.isArray(pr.hping) && pr.hping.length === 2 && pr.hping[0] !== this.st.hpong?.[0]) { this.st.hpong = pr.hping; this.pongDue = true; }
           if (pr.fin && !this.finished) {
             this.finished = true;
             const sum = cleanSummary(pr.fin.sum);
             if (sum) this.app.finishOnline({ sum, winner: sum.winner, replay: null });
           }
         }
-        if (now - (this.pingAt || 0) > 500) { this.pingAt = now; this.st.ping = [++this.pingN, Math.round(now)]; c.dirty = true; }
-        if (c.dirty || (c.unacked.length && now - this.lastSend > 60) || now - this.lastSend > 200) {
+        if (now - (this.pingAt || 0) > 500) { this.pingAt = now; this.st.ping = [++this.pingN, Math.round(now)]; this.pongDue = true; }
+        const soon = c.dirty || this.pongDue || (c.need || 0) !== (this.play.need || 0);
+        if (now - this.lastSend >= (soon ? GUEST_SOON_MS : GUEST_BEAT_MS)) {
           c.dirty = false;
-          this.st.in = c.outbox();
-          this.push();
+          this.guestPlay();
+          this.push(true);
         }
       }
       if (this.dirty) this.push();
@@ -333,7 +412,8 @@ export class RoomNet {
   // after a match: back into the room for a rematch
   backToRoom() {
     this.game = null; this.auth = null; this.client = null; this.finished = false; this.lostAt = 0;
-    delete this.st.snap; delete this.st.fin; delete this.st.game; delete this.st.in;
+    for (const k of ['snap', 'fin', 'game', 'in', 'ping', 'pong', 'hping', 'hpong']) delete this.st[k];
+    this.play = {};
     this.st.phase = 'lobby';
     this.st.ready = this.role === 'host' || this.auto;
     this.view = this.lobby ? 'room' : 'hub';

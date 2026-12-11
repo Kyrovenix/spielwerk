@@ -5,7 +5,7 @@
 import { Match } from '../core/match.js';
 import { FixedStepper } from '../core/loop.js';
 import { createPhysics, copyPhysics } from '../core/physics.js';
-import { BLOB_GROUND_Y, NET_X, TICK_RATE } from '../core/constants.js';
+import { BLOB_GROUND_Y, NET_X, TICK_RATE, GROUND_Y, BALL_R } from '../core/constants.js';
 import { MatchStats } from '../core/stats.js';
 import { Recorder } from '../core/replay.js';
 import { BlobLook } from '../render/blob.js';
@@ -14,6 +14,10 @@ import { COLORS, byId } from '../data/content.js';
 
 const TAU = Math.PI * 2;
 const blobView = () => ({ x: 0, y: BLOB_GROUND_Y, vx: 0, vy: 0, onGround: true });
+// Corrections of a predicted online match fade out on the screen within a few frames (seconds per
+// factor e). Larger corrections than SMOOTH_MAX pixels are shown at once.
+const FADE_BLOB = 0.08, FADE_BALL = 0.06;
+const SMOOTH_MAX = [150, 150, 220];
 
 export class Session {
   // o: { rules, seed, training, hooks, sources: [src, src], cos: [{name, color, skin, kind}],
@@ -48,6 +52,7 @@ export class Session {
     this.calm = !!o.calm;
     this.ended = false;
     this.events = [];
+    this.off = new Float64Array(6); // picture offsets after corrections: left figure, right figure, ball (x, y)
     this.interp(1);
   }
 
@@ -61,8 +66,11 @@ export class Session {
     const m = this.m;
     copyPhysics(this.prev, m.p);
     let ev;
-    if (this.driver) ev = this.driver.step();
-    else {
+    if (this.driver) {
+      ev = this.driver.step();
+      const c = this.driver.takeCorrection?.();
+      if (c) this.smooth(c);
+    } else {
       const a = this.src[0] ? this.src[0].read(m, 0) & 7 : 0;
       const b = this.src[1] ? this.src[1].read(m, 1) & 7 : 0;
       this.lastIn[0] = a; this.lastIn[1] = b;
@@ -74,6 +82,22 @@ export class Session {
     if (!this.driver || this.driver.confirmedStats !== false) this.stats.feed(ev, m);
     if (this.rec) this.rec.events(ev, m);
     this.handle(ev);
+  }
+
+  // The predicted match was corrected (d: old minus new position of both figures and the ball).
+  // The picture stays where it was and the difference fades out (see frame), so nothing jumps.
+  smooth(c) {
+    const o = this.off;
+    if (c.jump) { o.fill(0); return; }
+    const d = c.d, P = this.prev, objs = [P.blobs[0], P.blobs[1], P.ball];
+    for (let k = 0; k < 3; k++) {
+      const dx = d[2 * k], dy = d[2 * k + 1];
+      if (!dx && !dy) continue;
+      const ox = o[2 * k] + dx, oy = o[2 * k + 1] + dy;
+      if (Math.abs(ox) > SMOOTH_MAX[k] || Math.abs(oy) > SMOOTH_MAX[k]) { o[2 * k] = 0; o[2 * k + 1] = 0; continue; }
+      objs[k].x -= dx; objs[k].y -= dy;
+      o[2 * k] = ox; o[2 * k + 1] = oy;
+    }
   }
 
   // effects, sounds and moods of the events of one step
@@ -169,7 +193,11 @@ export class Session {
   // Advance by `dt` seconds of real time and prepare the picture.
   frame(dt) {
     dt = Math.min(0.1, Math.max(0, dt));
+    const o = this.off, kb = Math.exp(-dt / FADE_BLOB), kc = Math.exp(-dt / FADE_BALL);
+    for (let i = 0; i < 6; i++) { o[i] *= i < 4 ? kb : kc; if (Math.abs(o[i]) < 0.05) o[i] = 0; }
     if (!this.paused) {
+      // an online player runs its clock a little faster or slower to stay on time with the authority
+      if (this.driver?.speed) this.stepper.speed = this.driver.speed();
       this.stepper.advance(dt);
       this.t += dt;
     }
@@ -206,20 +234,22 @@ export class Session {
     c.x += (g.x - c.x) * k; c.y += (g.y - c.y) * k; c.z += (g.z - c.z) * k;
   }
 
-  // positions between the last two steps
+  // positions between the last two steps (plus the fading offsets of corrections)
   interp(a) {
-    const P0 = this.prev, P1 = this.m.p, v = this.view;
+    const P0 = this.prev, P1 = this.m.p, v = this.view, off = this.off;
     for (let i = 0; i < 2; i++) {
       const b0 = P0.blobs[i], b1 = P1.blobs[i], o = v.blobs[i];
       const snap = Math.abs(b1.x - b0.x) > 60 || Math.abs(b1.y - b0.y) > 60;
-      o.x = snap ? b1.x : b0.x + (b1.x - b0.x) * a;
-      o.y = snap ? b1.y : b0.y + (b1.y - b0.y) * a;
+      if (snap) { off[2 * i] = 0; off[2 * i + 1] = 0; }
+      o.x = (snap ? b1.x : b0.x + (b1.x - b0.x) * a) + off[2 * i];
+      o.y = Math.min(BLOB_GROUND_Y, (snap ? b1.y : b0.y + (b1.y - b0.y) * a) + off[2 * i + 1]);
       o.vx = b1.vx; o.vy = b1.vy; o.onGround = b1.y >= BLOB_GROUND_Y;
     }
     const q0 = P0.ball, q1 = P1.ball, b = v.ball;
     const snap = Math.abs(q1.x - q0.x) > 120 || Math.abs(q1.y - q0.y) > 120;
-    b.x = snap ? q1.x : q0.x + (q1.x - q0.x) * a;
-    b.y = snap ? q1.y : q0.y + (q1.y - q0.y) * a;
+    if (snap) { off[4] = 0; off[5] = 0; }
+    b.x = (snap ? q1.x : q0.x + (q1.x - q0.x) * a) + off[4];
+    b.y = Math.min(GROUND_Y - BALL_R, (snap ? q1.y : q0.y + (q1.y - q0.y) * a) + off[5]);
     let dr = q1.rot - q0.rot;
     if (dr > Math.PI) dr -= TAU; else if (dr < -Math.PI) dr += TAU;
     b.rot = snap ? q1.rot : q0.rot + dr * a;

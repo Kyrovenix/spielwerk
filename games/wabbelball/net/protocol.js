@@ -2,14 +2,17 @@
 // WebSocket client) and the Node server (server/wabbelball). Nothing here touches the DOM.
 //
 // The authority (host in the browser, or the server) runs the match. Players send only their
-// keys, tagged with the step they are meant for: [seq, tick, keys]. The authority sends snapshots
+// keys, tagged with the step they are meant for: [seq, tick, keys]. The server sends snapshots
 // of the whole match state plus the keys it used at that step. JSON keeps every number exact, so
-// a client that loads a snapshot and simulates on gets exactly the authority's result.
+// a client that loads a snapshot and simulates on gets exactly the authority's result. The host in
+// a Spielwerk room sends only the log of the keys it used (`cleanLog`) and a fingerprint; the match
+// is deterministic, so the guest computes the same states from it (see net/client.js).
 import { normalizeRules } from '../core/rules.js';
 import { createPhysics } from '../core/physics.js';
 import { MAX_REPLAY_TICKS } from '../core/replay.js';
 
-export const PROTOCOL = 1;
+// 2: the host in a Spielwerk room sends its key log instead of snapshots (older pages must reload)
+export const PROTOCOL = 2;
 export const CODE_LEN = 6;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -86,6 +89,19 @@ export function cleanInputs(list, maxTick = MAX_REPLAY_TICKS) {
     last = seq;
   }
   return out;
+}
+
+// The authority's key log: flat [tick, keys, tick, keys, ...] with rising ticks; keys hold both
+// sides (left | right << 3). Returns the list, or null when anything is off.
+export function cleanLog(L) {
+  if (!Array.isArray(L) || L.length % 2 || L.length > 8000) return null;
+  let last = -1;
+  for (let i = 0; i < L.length; i += 2) {
+    const t = L[i], k = L[i + 1];
+    if (!int(t, 1, MAX_REPLAY_TICKS) || t <= last || !int(k, 0, 63)) return null;
+    last = t;
+  }
+  return L;
 }
 
 // ---------- players and match settings ----------

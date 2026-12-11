@@ -3,7 +3,7 @@
 Abgeleitet aus dem Entwicklungsauftrag «Blobby Volley – Modern 2.5D Edition».
 Legende: `[ ]` offen · `[~]` in Arbeit · `[x]` umgesetzt, integriert, geprüft · `[!]` umgesetzt mit dokumentierter Einschränkung.
 Ein Punkt ist erst abgehakt, wenn er läuft, in Spielwerk eingebunden und geprüft ist. Nachweise:
-**T1** `tests/wabbelball.test.mjs` (25 Tests) · **T2** `tests/wabbelball-systems.test.mjs` (16) · **T3** `tests/wabbelball-net.test.mjs` (15)
+**T1** `tests/wabbelball.test.mjs` (25 Tests) · **T2** `tests/wabbelball-systems.test.mjs` (16) · **T3** `tests/wabbelball-net.test.mjs` (19) · **T4** `tests/wabbelball-online-sim.test.mjs` (3)
 · **B** Prüfung im Browser (lokaler Testserver, Spielwerk-Portal und Testseite, Skripte und Bildschirmfotos) · **D** Dokumentation.
 
 Hinweis zum Namen: Das Spiel heisst **Wabbelball**. Spielgefühl, Regeln und Physikwerte orientieren sich an Blobby Volley 2;
@@ -97,7 +97,8 @@ Name, Figuren, Grafik, Klänge und Code sind eigenständig (siehe `docs/wabbelba
 - [x] H3 Gegnersuche: suchen, abbrechen, finden, Status, Start; verlassener Gegner wird gemeldet – T3
 - [x] H4 Keine erfundenen Spielerzahlen (nur echte Suchende), kein Chat
 - [x] H5 Autorität (Gastgeber bzw. Server) vergibt Punkte, nimmt nur Tasten an – T3
-- [x] H6 Tasten mit Folgenummer und Schritt, Snapshots, Vorhersage, Abgleich (88,5 % der eigenen Positionen exakt bei 50 ms) – T3
+- [x] H6 Tasten mit Folgenummer und Schritt, Vorhersage, Abgleich; in Spielwerk-Räumen Tastenprotokoll mit Fingerabdruck statt Snapshots (93,8 % der eigenen Positionen exakt bei 50 ms) – T3
+- [x] H6b Flüssig auch bei schwankender Verbindung: gleitender Takt statt Anhalten, Vorsprung nach gemessener Ankunft, Korrekturen laufen weich aus, verspätete Tasten behalten ihre Abstände; etwa 20 MB pro Stunde – T3, T4
 - [x] H7 Ping und Verbindungsqualität im HUD – B
 - [x] H8 Abbruch, Rückkehr (20 s), Raum voll, unbekannter Code, falsche Version, Gegner weg – deutsche Meldungen – T3
 - [x] H9 Ratenlimit, Grössenlimit, Prüfung jeder Nachricht, zufällige Tokens, keine Geheimnisse im Frontend – T3
@@ -169,7 +170,7 @@ Name, Figuren, Grafik, Klänge und Code sind eigenständig (siehe `docs/wabbelba
 - [x] P3 Speicher voll (Meldung), beschädigte Daten, sofortige Revanche, Einstellungen im Match, mehrfach öffnen/schliessen – T2, B
 
 ## Q. Tests, Code, Dokumentation, Abschluss (Abschnitte 38–43)
-- [x] Q1 Automatische Tests: 56 Wabbelball-Tests in drei Dateien, alle grün
+- [x] Q1 Automatische Tests: 63 Wabbelball-Tests in vier Dateien, alle grün
 - [x] Q2 Browserprüfung von Menüs, Matches, Training, Wiederholungen, Layouts (16:9, 4:3, Handy hoch)
 - [x] Q3 Server-Ende-zu-Ende lokal – T3
 - [x] Q4 Regression aller bestehenden Testsuiten und Spiele

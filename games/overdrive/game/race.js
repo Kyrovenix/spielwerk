@@ -617,8 +617,8 @@ function applyRemote(e, dt) {
   const k = 1 - Math.exp(-12 * dt);
   c.x += (s.x - c.x) * k; c.y += (s.y - c.y) * k; c.z += (s.z - c.z) * k;
   c.yaw += wrapAngle(s.yaw - c.yaw) * k; c.va = c.yaw; c.speed = s.v; c.nLevel = s.n; c.surfY = s.y;
-  // extrapolate a little along the heading
-  s.x += Math.sin(s.yaw) * s.v * dt; s.z += Math.cos(s.yaw) * s.v * dt;
+  // drive on along the heading until the next update arrives (at most a quarter of a second)
+  if ((s.age = (s.age || 0) + dt) < 0.25) { s.x += Math.sin(s.yaw) * s.v * dt; s.z += Math.cos(s.yaw) * s.v * dt; }
   const pr = c.track.project(c.x, c.z, c.i, {}); c.i = pr.i; c.prevS = c.s; c.s = pr.s; c.d = pr.d;
   c.wheelSpin += c.speed * dt / 0.35;
   c.nx = 0; c.ny = 1; c.nz = 0; c.ground = true;
