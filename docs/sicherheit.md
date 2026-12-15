@@ -16,7 +16,7 @@ Admin-Funktionen, Sperren und die neue Bestenliste können nichts speichern.
 | bestehende Suiten (10 Dateien) | Spiellogik, Wabbelball-Netz und -Server, Overdrive-Netz, Online-Simulation | 271 von 271 |
 | `tests/site.test.mjs` (neu) | SW-01, SW-04, SW-05, SW-07, gesperrte Namen, Pause und Stundenplan | 12 von 12 |
 | `tests/wabbelball-server.test.mjs` (neu) | SW-14, SW-15: Standardwerte, Origins, kaputte Rahmen und Nachrichten, Grenzen, langsamer Empfänger | 5 von 5 |
-| `tests/rules/rules.test.mjs` (neu, Emulator) | beide Regeldateien mit Gast, unbestätigtem Konto, Konto A und B, Admin, unbestätigtem Admin, Raum-Host, Raumfremdem | 108 von 108 |
+| `tests/rules/rules.test.mjs` (neu, Emulator) | beide Regeldateien mit Gast, unbestätigtem Konto, Konto A und B, Admin, unbestätigtem Admin, Raum-Host, Raumfremdem | 114 von 114 |
 | Fingerabdrücke im Browser (SW-16) | jede der 27 Bibliotheksdateien einzeln geladen; Gegenprobe mit absichtlich falschem Fingerabdruck | 27 von 27, Gegenprobe blockiert |
 
 Die Online-Simulation von Wabbelball zeigt vor und nach den Änderungen dieselben Werte (20,6 MB pro Stunde,
@@ -110,7 +110,11 @@ Person zählen, und anonyme Konten sind kostenlos; die Grenzen der Firebase-Kons
 **SW-11 · Admin** · `firebase/firestore.rules`, `portal/admin.js`, `shared/backend.js`. Admin ist nur ein
 Konto mit bestätigter E-Mail und Eintrag in `admins/`; das Löschen des Eintrags wirkt sofort (auch auf der
 offenen Seite). Schreiben nur in `site/config`, nur bekannte Felder mit Längen und Formaten, kein Löschen,
-keine anderen Dokumente in `site/`. Rollen vergibt nur die Konsole.
+keine anderen Dokumente in `site/`. Rollen vergibt nur die Konsole. Firestore wertet pro Anfrage höchstens
+1000 Ausdrücke aus; darum prüfen die Regeln nur die geänderten Teile, und zwar knapp. Bis zur Korrektur am
+15.12.2026 scheiterte jedes Speichern, sobald 6 oder mehr Spiele eigene Texte hatten. Der Test «alles
+ausgereizt» (alle 12 Spiele mit allen Texten, voller Stundenplan) stellt sicher, dass jede gültige
+Konfiguration hineinpasst.
 
 **SW-12 · Anmeldung** · `shared/backend.js`, `portal/account.js`, [betrieb.md](betrieb.md). Passwortregel
 mindestens 8 Zeichen, zusätzlich die Passwortrichtlinie des Projekts, sobald sie in Firebase eingeschaltet

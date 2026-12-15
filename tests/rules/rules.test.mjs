@@ -199,6 +199,42 @@ async function firestoreTests() {
   await test('SW-11: ungültiger Stundenplan wird abgewiesen', () => no(fs(ctx.admin).doc('site/config').set({ ...cfg, pause: { ...cfg.pause, slots: '9x' } })));
   await test('SW-11: unbekanntes Spiel wird abgewiesen', () => no(fs(ctx.admin).doc('site/config').set({ ...cfg, off: { ufo: 1 } })));
   await test('SW-11: zusätzliches Feld wird abgewiesen', () => no(fs(ctx.admin).doc('site/config').set({ ...cfg, script: '<script>' })));
+  // Firestore wertet pro Anfrage höchstens 1000 Ausdrücke aus: jede gültige Konfiguration muss hineinpassen
+  // (bis 15.12.2026 scheiterte das Speichern ab 6 Spielen mit eigenen Texten)
+  const GAMES12 = ['wabbelball', 'flaggen', 'pcstore', 'overdrive', 'bridge', 'rope', 'pinball', 'aircraft', 'factory', 'hoehenrausch', 'firnwache', 'polyrush'];
+  const xs = (n) => 'x'.repeat(n);
+  const slots16 = Array.from({ length: 16 }, (_, i) => `1234567${String(i).padStart(2, '0')}00-${String(i + 1).padStart(2, '0')}30`).join(',');
+  const full = {
+    banner: xs(240), v: 2, names: 'gesperrt\n'.repeat(2222).slice(0, 20000),
+    games: Object.fromEntries(GAMES12.map((g) => [g, { title: xs(40), hook: xs(140), tagline: xs(300), badge: xs(20) }])),
+    off: Object.fromEntries(GAMES12.map((g, i) => [g, i % 2 ? 1 : 2])),
+    pause: { on: true, from: TS.fromMillis(Date.now() + 3600e3), until: TS.fromMillis(Date.now() + 7200e3), plan: true, slots: slots16, title: xs(60), text: xs(300) },
+  };
+  const legacy = { banner: '', games: { bridge: { badge: '' }, flaggen: { badge: '' }, hoehenrausch: { title: 'Murmelirun' }, overdrive: { badge: '' }, pcstore: { badge: '' }, rope: { badge: '' } } };
+  const mine = { ...legacy, off: {}, names: '', v: 2, pause: { on: true, plan: false, slots: '', title: '', text: '' } };
+  const seedCfg = (d) => env.withSecurityRulesDisabled((c) => (d ? c.firestore().doc('site/config').set(d) : c.firestore().doc('site/config').delete()));
+  const adminCfg = (d) => fs(ctx.admin).doc('site/config').set(d);
+  await test('SW-11: alte Konfiguration mit 6 Spieltexten lässt sich weiter speichern', async () => { await seedCfg(legacy); await ok(adminCfg(mine)); });
+  await test('SW-11: alles ausgereizt (12 Spiele mit allen Texten, voller Stundenplan) neu anlegen', async () => { await seedCfg(null); await ok(adminCfg(full)); });
+  await test('SW-11: alles ausgereizt, dann nur einen Spieltext oder die Pause ändern', async () => {
+    await seedCfg(full);
+    await ok(adminCfg({ ...full, games: { ...full.games, bridge: { title: 'Neu' } } }));
+    await ok(adminCfg({ ...full, games: { ...full.games, bridge: { title: 'Neu' } }, pause: { ...full.pause, on: false } }));
+  });
+  await test('SW-11: Spieltexte und Pausentext mit Zeilenumbruch', () => ok(adminCfg({ ...mine, games: { ...mine.games, rope: { tagline: 'Zeile 1\nZeile 2' } }, pause: { ...mine.pause, text: 'Bis\nbald' } })));
+  await test('SW-11: falsche Spieltexte werden abgewiesen', async () => {
+    const g = (o) => ({ ...mine, games: { ...mine.games, bridge: o } });
+    for (const bad of [{ title: xs(41) }, { tagline: xs(301) }, { badge: xs(21) }, { title: 7 }, { title: ['a'] }, { color: 'rot' }]) await no(adminCfg(g(bad)));
+    await no(adminCfg({ ...mine, games: { ...mine.games, bridge: 'x' } }));
+    await no(adminCfg({ ...mine, games: { ufo: { title: 'x' } } }));
+  });
+  await test('SW-11: falsche Werte bei Spiele an/aus, Pause und Ankündigung werden abgewiesen', async () => {
+    for (const off of [{ overdrive: 3 }, { overdrive: 0 }, { overdrive: '1' }, { ufo: 1 }]) await no(adminCfg({ ...mine, off }));
+    for (const p of [{ title: xs(61) }, { text: 5 }, { on: 'ja' }, { until: 123 }, { slots: slots16 + ',12345670000-0100' }, { x: 1 }]) await no(adminCfg({ ...mine, pause: { ...mine.pause, ...p } }));
+    await no(adminCfg({ ...mine, pause: 'an' }));
+    await no(adminCfg({ ...mine, banner: xs(241) }));
+  });
+  await seedCfg(cfg);
   await test('SW-11: andere Dokumente in site/ sind gesperrt', () => no(fs(ctx.admin).doc('site/other').set({ banner: 'x' })));
   await test('SW-11: Konfiguration löschen ist gesperrt', () => no(fs(ctx.admin).doc('site/config').delete()));
   await test('SW-11: normales Konto, Gast, unbestätigter Admin schreiben nicht', async () => {

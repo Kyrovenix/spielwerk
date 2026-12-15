@@ -238,42 +238,50 @@ service cloud.firestore {
     }
 
     // ---------- Einstellungen der Seite: nur der Admin, nur site/config ----------
+    // Firestore wertet pro Anfrage höchstens 1000 Ausdrücke aus. Darum sind diese Prüfungen knapp
+    // gehalten (ein Muster pro Textfeld), und configOk prüft nur die Teile, die sich ändern. So passt
+    // jede gültige Konfiguration hinein, auch mit eigenen Texten für alle 12 Spiele. Nach jeder
+    // Änderung hier den Test «alles ausgereizt» in tests/rules laufen lassen.
+    // Texte eines Spiels: nur diese vier Felder, jedes ein Text mit Höchstlänge ((?s): Zeilenumbruch erlaubt)
     function gameTextOk(m) {
-      return m is map && m.keys().hasOnly(['title', 'hook', 'tagline', 'badge'])
-        && str(m.get('title', ''), 40) && str(m.get('hook', ''), 140) && str(m.get('tagline', ''), 300) && str(m.get('badge', ''), 20);
+      return m.keys().hasOnly(['title', 'hook', 'tagline', 'badge'])
+        && m.get('title', '').matches('(?s).{0,40}') && m.get('hook', '').matches('(?s).{0,140}')
+        && m.get('tagline', '').matches('(?s).{0,300}') && m.get('badge', '').matches('(?s).{0,20}');
     }
-    function gText(gm, g) { return !(g in gm) || gameTextOk(gm[g]); }
-    function offOk(v) { return v == null || v == 1 || v == 2; }
     function gamesTextOk(gm) {
-      return gm is map && gm.keys().hasOnly(games())
-        && gText(gm, 'wabbelball') && gText(gm, 'flaggen') && gText(gm, 'pcstore') && gText(gm, 'overdrive')
-        && gText(gm, 'bridge') && gText(gm, 'rope') && gText(gm, 'pinball') && gText(gm, 'aircraft')
-        && gText(gm, 'factory') && gText(gm, 'hoehenrausch') && gText(gm, 'firnwache') && gText(gm, 'polyrush');
+      return gm.keys().hasOnly(games())
+        && (!('wabbelball' in gm) || gameTextOk(gm.wabbelball)) && (!('flaggen' in gm) || gameTextOk(gm.flaggen))
+        && (!('pcstore' in gm) || gameTextOk(gm.pcstore)) && (!('overdrive' in gm) || gameTextOk(gm.overdrive))
+        && (!('bridge' in gm) || gameTextOk(gm.bridge)) && (!('rope' in gm) || gameTextOk(gm.rope))
+        && (!('pinball' in gm) || gameTextOk(gm.pinball)) && (!('aircraft' in gm) || gameTextOk(gm.aircraft))
+        && (!('factory' in gm) || gameTextOk(gm.factory)) && (!('hoehenrausch' in gm) || gameTextOk(gm.hoehenrausch))
+        && (!('firnwache' in gm) || gameTextOk(gm.firnwache)) && (!('polyrush' in gm) || gameTextOk(gm.polyrush));
     }
     // off: 1 = Pause (sichtbar, nicht spielbar), 2 = ausgeblendet
-    function gamesOffOk(m) {
-      return m is map && m.keys().hasOnly(games())
-        && offOk(m.get('wabbelball', null)) && offOk(m.get('flaggen', null)) && offOk(m.get('pcstore', null)) && offOk(m.get('overdrive', null))
-        && offOk(m.get('bridge', null)) && offOk(m.get('rope', null)) && offOk(m.get('pinball', null)) && offOk(m.get('aircraft', null))
-        && offOk(m.get('factory', null)) && offOk(m.get('hoehenrausch', null)) && offOk(m.get('firnwache', null)) && offOk(m.get('polyrush', null));
-    }
+    function gamesOffOk(m) { return m.keys().hasOnly(games()) && m.values().hasOnly([1, 2]); }
     // Pause der ganzen Seite: on (von Hand), from/until (optional), plan + slots (Stundenplan, optional)
     function tsOrNull(v) { return v == null || v is timestamp; }
     function pauseOk(p) {
-      return p is map && p.keys().hasOnly(['on', 'from', 'until', 'plan', 'slots', 'title', 'text'])
-        && p.get('on', false) is bool && tsOrNull(p.get('from', null)) && tsOrNull(p.get('until', null))
-        && p.get('plan', false) is bool && str(p.get('slots', ''), 400)
+      return p.keys().hasOnly(['on', 'from', 'until', 'plan', 'slots', 'title', 'text'])
+        && p.get('on', false) is bool && p.get('plan', false) is bool
+        && tsOrNull(p.get('from', null)) && tsOrNull(p.get('until', null))
         && p.get('slots', '').matches('^([1-7]{1,7}[0-2][0-9][0-5][0-9]-[0-2][0-9][0-5][0-9](,[1-7]{1,7}[0-2][0-9][0-5][0-9]-[0-2][0-9][0-5][0-9]){0,15})?$')
-        && str(p.get('title', ''), 60) && str(p.get('text', ''), 300);
+        && p.get('title', '').matches('(?s).{0,60}') && p.get('text', '').matches('(?s).{0,300}');
     }
-    function configOk(d) {
+    // geprüft wird, was sich gegenüber dem gespeicherten Stand ändert (beim Anlegen alles)
+    function configOk(d, before) {
+      let ch = d.diff(before).affectedKeys();
       return d.keys().hasOnly(['banner', 'games', 'off', 'pause', 'names', 'v'])
-        && str(d.get('banner', ''), 240) && gamesTextOk(d.get('games', {})) && gamesOffOk(d.get('off', {}))
-        && pauseOk(d.get('pause', {})) && str(d.get('names', ''), 20000) && (!('v' in d) || int(d.v, 0, 1000));
+        && (!('banner' in ch) || str(d.get('banner', ''), 240))
+        && (!('games' in ch) || gamesTextOk(d.get('games', {})))
+        && (!('off' in ch) || gamesOffOk(d.get('off', {})))
+        && (!('pause' in ch) || pauseOk(d.get('pause', {})))
+        && (!('names' in ch) || str(d.get('names', ''), 20000))
+        && (!('v' in d) || int(d.v, 0, 1000));
     }
     match /site/{name} {
       allow read: if true;
-      allow create, update: if name == 'config' && isAdmin() && configOk(request.resource.data);
+      allow create, update: if name == 'config' && isAdmin() && configOk(request.resource.data, resource == null ? {} : resource.data);
       allow delete: if false;
     }
 
