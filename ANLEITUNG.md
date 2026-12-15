@@ -220,6 +220,7 @@ Firebase-Projekte im Gratis-Plan schlafen nicht ein: Auch nach Wochen ohne Besuc
 | Kein „Admin“ im Menü | Schritt 7: Konto-ID genau so als Dokument-ID in `admins` eingetragen? E-Mail bestätigt? Dann die Seite neu laden. |
 | Admin: „Nicht gespeichert: Die neuen Regeln sind … noch nicht veröffentlicht“ | Regeln aus `firebase/` in der Konsole veröffentlichen (Schritt 3a und 3b). Admin › Wartung zeigt den Stand. |
 | Admin › Wartung: „Sperren gelten … noch nicht in Online-Räumen“ | Schritt 7, Punkt 5 (`admins` in der Realtime Database). |
+| 3D-Spiele oder Anmeldung laden nicht, in der Browser-Konsole (F12) steht „integrity“ | Eine Bibliothek hat sich auf dem fremden Server verändert, und der Browser blockiert sie absichtlich. Nicht einfach neu eintragen: `node tools/sri.mjs --check` zeigt, welche Datei es ist; das weitere Vorgehen steht in `docs/abhaengigkeiten.md`. |
 
 ## Daten und Datenschutz
 

@@ -36,20 +36,30 @@ npm audit
 - **Feste Versionen:** Jede Adresse nennt die genaue Version; ein Update ist immer eine bewusste Änderung.
 - **Content-Security-Policy** in beiden Einstiegsseiten: Skripte nur von der Seite selbst, jsDelivr und
   gstatic (und für die Online-Räume von Firebase); kein `unsafe-eval`. Ein Hash erlaubt genau die Import-Map;
-  `node tools/csp-hash.mjs` prüft ihn (mit `--fix` trägt es ihn neu ein, nötig nach jeder Änderung der Map).
-- **Integritäts-Hashes (vorbereitet):** `node tools/sri.mjs --write` lädt die benutzten Dateien (etwa 3 MB)
-  einmal herunter und trägt ihre SHA-384-Hashes in die Import-Maps ein; danach lädt der Browser eine Datei
-  nur, wenn sie genau so auf dem fremden Server liegt. `--check` prüft später, ob noch alles stimmt. Danach
-  `node tools/csp-hash.mjs --fix`, die Seite lokal mit allen 3D-Spielen, Anmeldung und Online testen und erst
-  dann veröffentlichen. Noch nicht eingeschaltet (eigene Entscheidung).
+  `node tools/csp-hash.mjs` prüft ihn (mit `--fix` trägt es ihn neu ein, nötig nach jeder Änderung der Map;
+  `tools/sri.mjs --write` erledigt das gleich mit).
+- **Fingerabdrücke (eingeschaltet seit 15.12.2026):** Für jede Datei von jsDelivr und gstatic steht ein
+  SHA-384-Fingerabdruck in der Import-Map (`"integrity"`): 23 Dateien in `index.html` (Three.js 0.160.0 mit
+  18 Zusatzteilen, 4 Firebase-Module) und 4 im PC Store (Three.js 0.170.0 mit 3 Zusatzteilen). Der Browser
+  führt eine Datei nur aus, wenn sie genau so auf dem fremden Server liegt. Sonst blockiert er sie und meldet in
+  der Konsole «Failed to find a valid digest in the 'integrity' attribute». Browser, die das noch nicht kennen,
+  ignorieren die Fingerabdrücke und laden wie bisher.
+- **`node tools/sri.mjs`:** `--check` lädt die Dateien (rund 4 MB) und vergleicht sie mit den eingetragenen
+  Fingerabdrücken, `--write` trägt sie neu ein und passt den CSP-Hash an. Welche Dateien nötig sind, sucht das
+  Skript selbst zusammen: Three.js aus den Import-Maps, `three/addons/…` aus dem Code, die Firebase-Module aus
+  `shared/backend.js` und alles, was diese Dateien selbst laden.
+- **Wenn eine Datei blockiert wird:** nicht einfach neu eintragen. Erst mit `--check` sehen, welche Datei sich
+  verändert hat, und klären, warum (Meldungen von jsDelivr, Firebase oder Three.js). Nur wenn die Änderung
+  harmlos ist: `--write`, lokal testen, veröffentlichen.
 
 ## Updates
 
 Three.js wird pro Einstieg getrennt aktualisiert: zuerst eine Version in `index.html` (alle Portal-Spiele mit
 3D durchspielen, vor allem Overdrive X mit Nachbearbeitung und Spiegelungen), später die des PC Stores.
 Firebase: Version in `shared/backend.js` ändern, Anmeldung, Bestenliste, Spielstände und Online testen,
-`tests/rules` laufen lassen. Nach jedem Update: `npm audit` wie oben, `node tools/csp-hash.mjs`, bei
-eingeschalteten Hashes `node tools/sri.mjs --write`.
+`tests/rules` laufen lassen. Nach jedem Update: `npm audit` wie oben und `node tools/sri.mjs --write`
+(Fingerabdrücke der neuen Version und CSP-Hash), dann lokal testen. Ohne `--write` läuft die neue Version
+ohne Fingerabdruck; blockiert wird sie dadurch nicht.
 
 ## Ausgelieferte Dateien
 

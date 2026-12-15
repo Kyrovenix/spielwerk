@@ -17,6 +17,7 @@ Admin-Funktionen, Sperren und die neue Bestenliste können nichts speichern.
 | `tests/site.test.mjs` (neu) | SW-01, SW-04, SW-05, SW-07, gesperrte Namen, Pause und Stundenplan | 12 von 12 |
 | `tests/wabbelball-server.test.mjs` (neu) | SW-14, SW-15: Standardwerte, Origins, kaputte Rahmen und Nachrichten, Grenzen, langsamer Empfänger | 5 von 5 |
 | `tests/rules/rules.test.mjs` (neu, Emulator) | beide Regeldateien mit Gast, unbestätigtem Konto, Konto A und B, Admin, unbestätigtem Admin, Raum-Host, Raumfremdem | 108 von 108 |
+| Fingerabdrücke im Browser (SW-16) | jede der 27 Bibliotheksdateien einzeln geladen; Gegenprobe mit absichtlich falschem Fingerabdruck | 27 von 27, Gegenprobe blockiert |
 
 Die Online-Simulation von Wabbelball zeigt vor und nach den Änderungen dieselben Werte (20,6 MB pro Stunde,
 gleich viele Updates, keine zusätzlichen Hänger). Overdrive X sendet unverändert dieselben Daten (gleicher
@@ -25,7 +26,8 @@ Test, gleiche Zeichenzahl). Die Raumpfade sind etwas kürzer als vorher.
 Im Browser lokal geprüft (Emulatoren): Startseite, Bestenlisten mit kaputten Testeinträgen, Anmeldung,
 Admin-Seite, Pause mit Countdown (öffnet bei null von selbst, ohne Neuladen), Spiel pausieren und ausblenden
 (auch während jemand spielt), Name sperren mit erzwungener Umbenennung, Timeout mit Countdown und
-Entsperren, Wabbelball online zwischen zwei Testpersonen über die neuen Räume.
+Entsperren, Wabbelball online zwischen zwei Testpersonen über die neuen Räume. Mit eingeschalteten
+Fingerabdrücken: Startseite mit Gast-Anmeldung, Overdrive X und PC Store, ohne Fehler in der Konsole.
 
 Nicht hier prüfbar: echte Geräte (iPad, Handy, Controller), produktive Firebase-Einstellungen, GitHub-Pages-
 Kopfzeilen. Siehe Abschnitt «Offen» am Ende.
@@ -141,8 +143,9 @@ Proxy und Node.js 22 LTS oder neuer. Die Statusseite sagt öffentlich nur `{"ok"
 und `npm audit` (keine bekannten Lücken). Content-Security-Policy ohne `unsafe-eval` in beiden Einstiegsseiten
 (Inline-Skript des PC-Stores in eine eigene Datei verschoben). Der PC-Store speichert beim Schliessen über eine
 feste Funktion statt `eval`; Nachrichten aus dem Rahmen werden an Quelle, Ursprung und Form geprüft.
-`tools/build-site.mjs` baut ein Artefakt nur mit den nötigen Dateien; `tools/sri.mjs` trägt
-Integritäts-Hashes für die fremden Bibliotheken ein (noch nicht ausgeführt, lädt die Dateien herunter).
+`tools/build-site.mjs` baut ein Artefakt nur mit den nötigen Dateien. Für jede der 27 Dateien von jsDelivr
+und gstatic steht ein SHA-384-Fingerabdruck in der Import-Map (`tools/sri.mjs`); eine veränderte Datei führt
+der Browser nicht aus.
 *GitHub Pages* kann keine Kopfzeilen setzen: `frame-ancestors`, `Strict-Transport-Security` als eigene
 Einstellung, `X-Content-Type-Options` und `Permissions-Policy` bräuchten einen vorgeschalteten Dienst
 (z. B. Cloudflare) oder anderes Hosting. Die Seite und ihre Adresse bleiben unverändert.
@@ -165,5 +168,8 @@ Abschnitt «Admin-Seite».
   Sperre trifft darum vor allem Konten.
 - **Selbst gemeldete Werte:** Wer seinen eigenen Browser manipuliert, kann innerhalb der Grenzen weiterhin
   eigene Werte melden. Dagegen hilft nur eine Prüfung auf einem Server (SW-02).
-- **Integritäts-Hashes** (`tools/sri.mjs`) und das Artefakt aus der Positivliste sind vorbereitet, aber nicht
-  eingeschaltet; beides ist eine eigene Entscheidung.
+- **Artefakt aus der Positivliste** (`tools/build-site.mjs`, `docs/pages-workflow.yml`) ist vorbereitet, aber
+  nicht eingeschaltet; das ist eine eigene Entscheidung.
+- **Fingerabdrücke** schützen nur in Browsern, die `integrity` in Import-Maps kennen. Ändert ein Anbieter eine
+  Datei unter derselben Adresse, laden die betroffenen Teile nicht mehr, bis die Ursache geklärt ist
+  ([abhaengigkeiten.md](abhaengigkeiten.md)).
