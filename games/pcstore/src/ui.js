@@ -160,7 +160,7 @@ const UI = {
         h('button', { class: 'btn ghost', onclick: () => this.openControls() }, 'Steuerung'),
         h('button', { class: 'btn ghost', onclick: () => this.openSettings() }, 'Einstellungen'),
         // Spielwerk: back to the site's game library (the page around this frame)
-        h('button', { class: 'btn ghost', onclick: () => { try { Game.autosave?.(); } catch (e) { /* not started */ } try { window.parent.postMessage({ spielwerk: 'library' }, '*'); } catch (e) { /* standalone */ } } }, 'Zur Spielebibliothek')),
+        h('button', { class: 'btn ghost', onclick: () => { try { Game.autosave?.(); } catch (e) { /* not started */ } try { window.parent.postMessage({ spielwerk: 'library' }, location.origin); } catch (e) { /* standalone */ } } }, 'Zur Spielebibliothek')),
       h('div', { class: 'title-foot' }, 'Version 2 · Garage, Werkstatt & eigener Laden'));
     this.title = this.modal({ body: box, esc: false, cls: 'title-back', noX: true });
   },

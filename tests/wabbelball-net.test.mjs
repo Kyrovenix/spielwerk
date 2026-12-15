@@ -261,32 +261,53 @@ await test('Wiederholung aus der Autorität spielt das Online-Match exakt nach',
 });
 
 // ---------- Spielwerk room (presence) with a stand-in for the room capability ----------
+// Like shared/backend.js: a private room has seats; whoever creates it is the host (seat 0), the
+// others take free seats; a full or missing room is refused. The search meets in a lobby.
 function fakeRoomHub() {
   const rooms = new Map();
   let n = 0;
+  const err = (code) => Object.assign(new Error(code), { code });
   return {
     sent: new Map(), // member -> [presence updates, characters]
     async use() {
       const hub = this;
+      const handle = (r, peer, host, del) => {
+        const me = { peer, presence: null, cbs: new Set(), host };
+        r.members.set(peer, me);
+        const notify = () => setTimeout(() => { for (const m of r.members.values()) for (const cb of m.cbs) cb(); }, 5);
+        notify();
+        return {
+          seat: peer, host,
+          async presence(st) {
+            const s = JSON.stringify(st); if (s.length > 4096) { const e = new Error('too big'); e.code = 'invalid_argument'; throw e; }
+            const key = r.name + '/' + peer;
+            const c = hub.sent.get(key) || [0, 0]; c[0]++; c[1] += s.length; hub.sent.set(key, c);
+            me.presence = JSON.parse(s); notify();
+          },
+          peers() { return [...r.members.values()].map((m) => ({ peer: m.peer, presence: m.presence, sameTab: m === me, host: m.host })); },
+          onPeers(cb) { me.cbs.add(cb); return () => me.cbs.delete(cb); },
+          onGone() { return () => {}; },
+          async leave() { r.members.delete(peer); if (del) del(); notify(); },
+        };
+      };
       return {
-        async join(name) {
-          const peer = `p${++n}`;
-          const r = rooms.get(name) || { members: new Map() };
+        async join(name, { create = false, seats = 2 } = {}) {
+          let r = rooms.get(name);
+          if (create) {
+            if (r) throw err('exists');
+            r = { name, members: new Map(), seats };
+            rooms.set(name, r);
+            return handle(r, '0', true, () => rooms.delete(name));
+          }
+          if (!r) throw err('missing');
+          for (let i = 1; i < r.seats; i++) if (!r.members.has(String(i))) return handle(r, String(i), false);
+          throw err('full');
+        },
+        async lobby(game) {
+          const name = 'lobby/' + game;
+          const r = rooms.get(name) || { name, members: new Map(), seats: 1e9 };
           rooms.set(name, r);
-          const me = { peer, presence: null, cbs: new Set() };
-          r.members.set(peer, me);
-          const notify = () => setTimeout(() => { for (const m of r.members.values()) for (const cb of m.cbs) cb(); }, 5);
-          notify();
-          return {
-            async presence(st) {
-              const s = JSON.stringify(st); if (s.length > 4096) { const e = new Error('too big'); e.code = 'invalid_argument'; throw e; }
-              const c = hub.sent.get(peer) || [0, 0]; c[0]++; c[1] += s.length; hub.sent.set(peer, c);
-              me.presence = JSON.parse(s); notify();
-            },
-            peers() { return [...r.members.values()].map((m) => ({ peer: m.peer, presence: m.presence, sameTab: m === me })); },
-            onPeers(cb) { me.cbs.add(cb); return () => me.cbs.delete(cb); },
-            async leave() { r.members.delete(peer); notify(); },
-          };
+          return handle(r, `p${++n}`, false);
         },
       };
     },
@@ -369,12 +390,17 @@ await test('Spielwerk-Raum: unbekannter Code, voller Raum, falsche Version', asy
   await b.join('ZZZZ'); ok(b.error.includes('ungültig'), 'falscher Code erkannt');
   await a.create(); await b.join(a.code); await wait(20); await c.join(a.code); await wait(30);
   ok(c.error.includes('voll') && c.view === 'hub', 'dritter Spieler: Raum voll');
+  ok(b.host() && b.host().pr.name === 'Ana', 'Gastgeber ist, wer den Raum erstellt hat');
+  // a guest that claims to be the host is still the guest (the room decides)
+  b.st.role = 'host'; await b.push(true); await wait(30);
+  ok(a.opponent() && !a.opponent().host && b.host()?.pr.name === 'Ana', 'Rolle aus der Präsenz zählt nicht');
   // a guest with another protocol version
+  await b.leave(); await wait(20);
   const d = new RoomNet(fakeApp('Dan', []));
   await d.join(a.code);
   d.st.p = 999; await d.push(true); await wait(30);
-  ok(a.error.includes('Version') || b.error.includes('Version'), 'Versionskonflikt gemeldet');
-  for (const x of [a, b, c, d]) await x.leave();
+  ok(a.error.includes('Version') || d.error.includes('Version'), 'Versionskonflikt gemeldet');
+  for (const x of [a, c, d]) await x.leave();
 });
 
 await test('Spielwerk-Raum: Gegnersuche paart zwei Suchende automatisch', async () => {
@@ -447,7 +473,7 @@ await test('Server: Raum, Beitritt, Start, Snapshots, Eingaben, Ping, Verlassen'
   const port = await srv.listen();
   try {
     const health = await (await fetch(`http://127.0.0.1:${port}/health`)).json();
-    ok(health.ok && health.protocol === P.PROTOCOL, 'Statusseite');
+    ok(health.ok && !('rooms' in health) && !('players' in health), 'Statusseite (öffentlich ohne Zahlen)');
     const a = client(port), b = client(port);
     await Promise.all([a.open(), b.open()]);
     a.send({ t: 'hello', v: P.PROTOCOL, player: { name: 'Ana', color: 'red' } });

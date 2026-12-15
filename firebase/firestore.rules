@@ -2,53 +2,342 @@ rules_version = '2';
 
 // Sicherheitsregeln für die Firestore-Datenbank von Spielwerk.
 // In der Firebase-Konsole: Firestore Database > Regeln > alles ersetzen durch diese Datei > Veröffentlichen.
+//
+// Überblick (Einzelheiten in docs/sicherheit.md):
+//   board/<spieler-id>            öffentliche Bestenliste, eine zufällige öffentliche Spieler-ID statt der Konto-ID
+//   board/<spieler-id>/ghosts/*   Geister der Rennstrecken (Polyrush)
+//   tracks/<strecke>              geteilte Strecken (Polyrush), getrennt von der Bestenliste
+//   stats/likes                   Anzahl Daumen hoch/runter je Spiel (die einzelnen Stimmen sind privat)
+//   votes/<konto>                 die eigenen Stimmen, nur für die Person selbst
+//   pids/<konto>, owners/<id>     Zuordnung Konto <-> öffentliche Spieler-ID (nicht öffentlich)
+//   players/<konto>               Spielername, Gast oder Konto, zuletzt gesehen: nur die Person selbst und der Admin
+//   mod/<konto>                   Sperren und gesperrte Namen: schreibt nur der Admin
+//   site/config                   Texte, Spiele an/aus, Pause der Seite: schreibt nur der Admin
+//   users/<konto>, saves/<konto>  Vor- und Nachname, Spielstände: nur die Person selbst
+//   lb/<konto>                    alte Bestenliste: nur noch lesen und löschen (wird übernommen)
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ---------- wer fragt ----------
     function signedIn() { return request.auth != null; }
     // ein echtes Konto (E-Mail und Passwort), kein unsichtbarer Gast
     function member() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
     // ein Konto mit bestätigter E-Mail-Adresse
     function verified() { return member() && request.auth.token.email_verified == true; }
     function own(uid) { return signedIn() && request.auth.uid == uid; }
-    function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
-    function nameOk() {
-      return !('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 24);
+    // Admin: bestätigtes Konto mit Eintrag in admins/<konto>. Wird der Eintrag gelöscht, gilt das sofort.
+    function isAdmin() { return verified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    // gesperrt (Timeout oder Bann): mod/<konto> mit bp (für immer) oder bu (bis) in der Zukunft
+    function notBanned() {
+      let p = /databases/$(database)/documents/mod/$(request.auth.uid);
+      return !exists(p) || (get(p).data.get('bp', false) != true && get(p).data.get('bu', request.time) <= request.time);
+    }
+    function old() { return resource == null ? {} : resource.data; }
+
+    // ---------- kleine Prüfungen ----------
+    function str(v, max) { return v is string && v.size() <= max; }
+    function int(v, lo, hi) { return v is int && v >= lo && v <= hi; }
+    function num(v, lo, hi) { return (v is int || v is float) && v >= lo && v <= hi; }
+    function atOk(m) { return !('at' in m) || str(m.at, 32); }
+    // die Spiele der Seite (murmeli: alter Name von hoehenrausch)
+    function games() { return ['wabbelball', 'flaggen', 'pcstore', 'overdrive', 'bridge', 'rope', 'pinball', 'aircraft', 'factory', 'hoehenrausch', 'firnwache', 'polyrush']; }
+    function voteGames() { return games().concat(['murmeli']); }
+
+    // Spielernamen: 1 bis 18 Zeichen, keine Steuerzeichen, nicht auf der Liste gesperrter Namen
+    function blockedNames() {
+      let c = /databases/$(database)/documents/site/config;
+      return exists(c) && get(c).data.get('names', '') is string ? get(c).data.get('names', '').split('\n') : [];
+    }
+    function nameOk(n) {
+      return n is string && n.size() >= 1 && n.size() <= 18 && !n.matches('.*[\\x00-\\x1f<>].*') && !(n.lower().trim() in blockedNames());
     }
 
-    // Bestenlisten: alle dürfen lesen, schreiben nur ins eigene Dokument und nur mit bestätigter E-Mail
-    match /lb/{uid} {
-      allow read: if true;
-      allow create, update: if verified() && own(uid) && nameOk();
-      allow delete: if verified() && own(uid);
+    // ---------- öffentliche Bestenliste ----------
+    // Welche Felder es gibt und welche Werte erlaubt sind (siehe shared/net.js). Die Werte melden die
+    // Spiele selbst; ohne eigenen Server kann sie niemand nachrechnen. Darum sind sie hier eng begrenzt.
+    function boardKeys() { return ['name', 'v', 'lk', 'times', 'fw', 'fwd', 'jr', 'up', 'ft', 'aa', 'pb', 'be', 'rp', 'ps', 'ox', 'oxt', 'oxd', 'fq', 'wb']; }
+    function fwOk(m) { return m is map && m.keys().hasOnly(['score', 'wave', 'kills', 'acc', 'time', 'at']) && int(m.score, 0, 1000000000) && int(m.wave, 0, 10000) && int(m.get('kills', 0), 0, 10000000) && num(m.get('acc', 0), 0, 1) && int(m.get('time', 0), 0, 100000000) && atOk(m); }
+    function upOk(m) { return m is map && m.keys().hasOnly(['h', 'ms', 'falls', 'at']) && num(m.h, 0, 100000) && (m.get('ms', null) == null || int(m.ms, 1, 360000000)) && int(m.get('falls', 0), 0, 10000000) && atOk(m); }
+    function ftOk(m) { return m is map && m.keys().hasOnly(['worth', 'tier', 'goals', 'time', 'at']) && num(m.worth, 0, 1000000000000000) && int(m.get('tier', 0), 0, 1000) && int(m.get('goals', 0), 0, 100000) && num(m.get('time', 0), 0, 10000000000) && atOk(m); }
+    function aaOk(m) { return m is map && m.keys().hasOnly(['earned', 'missions', 'tier', 'at']) && num(m.earned, 0, 1000000000000000) && int(m.get('missions', 0), 0, 10000000) && int(m.get('tier', 0), 0, 1000) && atOk(m); }
+    function beOk(m) { return m is map && m.keys().hasOnly(['stars', 'levels', 'at']) && int(m.stars, 0, 108) && int(m.get('levels', 0), 0, 36) && atOk(m); }
+    function rpOk(m) { return m is map && m.keys().hasOnly(['stars', 'levels', 'at']) && int(m.stars, 0, 180) && int(m.get('levels', 0), 0, 60) && atOk(m); }
+    function psOk(m) { return m is map && m.keys().hasOnly(['ch', 'jobs', 'earned', 'day', 'at']) && int(m.ch, 1, 7) && int(m.jobs, 0, 10000000) && num(m.get('earned', 0), 0, 1000000000000) && int(m.get('day', 1), 1, 10000000) && atOk(m); }
+    function oxOk(m) { return m is map && m.keys().hasOnly(['stars', 'cars', 'level', 'at']) && int(m.stars, 0, 237) && int(m.get('cars', 0), 0, 60) && int(m.get('level', 1), 1, 10000) && atOk(m); }
+    function fqOk(m) { return m is map && m.keys().hasOnly(['mastered', 'streak', 'answers', 'at']) && int(m.mastered, 0, 195) && int(m.get('streak', 0), 0, 10000000) && int(m.get('answers', 0), 0, 1000000000) && atOk(m); }
+    function wbOk(m) { return m is map && m.keys().hasOnly(['xp', 'level', 'wins', 'at']) && int(m.xp, 0, 2000000000) && int(m.get('level', 1), 1, 50) && int(m.get('wins', 0), 0, 100000000) && atOk(m); }
+    // Einträge der Listen mit eigenem Schlüssel (Strecke, Tag, Automat, Level)
+    function timeOk(m) { return m is map && m.keys().hasOnly(['ms', 'c', 'at']) && int(m.ms, 500, 36000000) && (!('c' in m) || (str(m.c, 640) && m.c.matches('^[0-9,]*$'))) && atOk(m); }
+    function fwdOk(m) { return m is map && m.keys().hasOnly(['score', 'wave', 'kills', 'acc', 'at']) && int(m.score, 0, 1000000000) && int(m.get('wave', 0), 0, 10000) && int(m.get('kills', 0), 0, 10000000) && num(m.get('acc', 0), 0, 1) && atOk(m); }
+    function jrOk(m) { return m is map && m.keys().hasOnly(['ms', 'gems', 'edel', 'at']) && int(m.ms, 1, 360000000) && int(m.get('gems', 0), 0, 100000) && int(m.get('edel', 0), 0, 1000) && atOk(m); }
+    function pbOk(m) { return m is map && m.keys().hasOnly(['score', 'missions', 'jackpots', 'at']) && num(m.score, 0, 1000000000000) && int(m.get('missions', 0), 0, 10000000) && int(m.get('jackpots', 0), 0, 10000000) && atOk(m); }
+    function oxtOk(m) { return m is map && m.keys().hasOnly(['ms', 'car', 'at']) && int(m.ms, 500, 36000000) && str(m.get('car', ''), 20) && atOk(m); }
+    function oxdOk(m) { return m is map && m.keys().hasOnly(['score', 'stars', 'mode', 'at']) && int(m.score, 0, 1000000000) && int(m.get('stars', 0), 0, 3) && str(m.get('mode', ''), 12) && atOk(m); }
 
-      // Geister der Rennstrecken (Polyrush)
+    // Eine Liste mit eigenem Schlüssel ändert sich pro Schreibvorgang nur an einer Stelle: an dem
+    // Schlüssel, den das Feld `lk` nennt. Entfernen geht immer (alte Tageswerte aufräumen).
+    function changedIn(d, o, f) {
+      let df = d.get(f, {}).diff(o.get(f, {}));
+      return df.addedKeys().union(df.changedKeys());
+    }
+    function listOk(d, o, f, maxN, keyRe) {
+      let up = changedIn(d, o, f);
+      let lk = d.get('lk', '');
+      return up.size() == 0 || (d.get(f, {}) is map && up.hasOnly([lk]) && lk.matches(keyRe) && d.get(f, {}).size() <= maxN);
+    }
+    function entry(d, o, f) { return changedIn(d, o, f).size() > 0; }
+
+    function boardOk(d, o) {
+      let ch = d.diff(o).affectedKeys();
+      return d.keys().hasOnly(boardKeys())
+        && ('name' in d) && (!('name' in ch) || nameOk(d.name))
+        && (!('v' in ch) || int(d.v, 0, 100))
+        && (!('lk' in ch) || str(d.lk, 40))
+        && (!('fw' in ch) || fwOk(d.fw)) && (!('up' in ch) || upOk(d.up)) && (!('ft' in ch) || ftOk(d.ft))
+        && (!('aa' in ch) || aaOk(d.aa)) && (!('be' in ch) || beOk(d.be)) && (!('rp' in ch) || rpOk(d.rp))
+        && (!('ps' in ch) || psOk(d.ps)) && (!('ox' in ch) || oxOk(d.ox)) && (!('fq' in ch) || fqOk(d.fq))
+        && (!('wb' in ch) || wbOk(d.wb))
+        && listOk(d, o, 'times', 300, '^[A-Za-z0-9_-]{1,24}$') && (!entry(d, o, 'times') || timeOk(d.times[d.lk]))
+        && listOk(d, o, 'fwd', 40, '^d[0-9]{8}$') && (!entry(d, o, 'fwd') || fwdOk(d.fwd[d.lk]))
+        && listOk(d, o, 'jr', 100, '^[A-Za-z0-9_-]{1,24}$') && (!entry(d, o, 'jr') || jrOk(d.jr[d.lk]))
+        && listOk(d, o, 'pb', 12, '^[a-z]{2,12}$') && (!entry(d, o, 'pb') || pbOk(d.pb[d.lk]))
+        && listOk(d, o, 'oxt', 80, '^[a-z]{2,16}-[a-z]{2,16}$') && (!entry(d, o, 'oxt') || oxtOk(d.oxt[d.lk]))
+        && listOk(d, o, 'oxd', 40, '^d[0-9]{8}$') && (!entry(d, o, 'oxd') || oxdOk(d.oxd[d.lk]));
+    }
+
+    // die öffentliche Spieler-ID gehört diesem Konto
+    function ownsPid(pid) {
+      let p = /databases/$(database)/documents/owners/$(pid);
+      return signedIn() && exists(p) && get(p).data.u == request.auth.uid;
+    }
+
+    match /board/{pid} {
+      allow read: if true;
+      allow create, update: if ((verified() && ownsPid(pid) && notBanned()) || isAdmin()) && boardOk(request.resource.data, old());
+      allow delete: if (verified() && ownsPid(pid)) || isAdmin();
+
       match /ghosts/{track} {
         allow read: if true;
-        allow write: if verified() && own(uid);
+        allow create, update: if ((verified() && ownsPid(pid) && notBanned()) || isAdmin())
+          && track.matches('^[A-Za-z0-9_-]{1,24}$')
+          && request.resource.data.keys().hasOnly(['ms', 'data', 'hz'])
+          && int(request.resource.data.ms, 500, 36000000) && int(request.resource.data.hz, 1, 120)
+          && str(request.resource.data.data, 240000) && request.resource.data.data.matches('^[A-Za-z0-9+/=]*$');
+        allow delete: if (verified() && ownsPid(pid)) || isAdmin();
       }
     }
 
-    // Texte der Seite (Admin-Seite): alle lesen, nur der Besitzer schreibt
-    match /site/{doc} {
-      allow read: if true;
-      allow write: if isAdmin();
+    // Zuordnung Konto <-> öffentliche Spieler-ID: wird einmal angelegt und nie geändert
+    match /pids/{uid} {
+      allow read: if own(uid) || isAdmin();
+      allow create: if ((verified() && own(uid)) || isAdmin())
+        && request.resource.data.keys().hasOnly(['p']) && request.resource.data.p is string && request.resource.data.p.matches('^[A-Za-z0-9]{16,32}$')
+        && getAfter(/databases/$(database)/documents/owners/$(request.resource.data.p)).data.u == uid;
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+    match /owners/{pid} {
+      allow read: if isAdmin();
+      allow create: if pid.matches('^[A-Za-z0-9]{16,32}$') && request.resource.data.keys().hasOnly(['u']) && str(request.resource.data.u, 128)
+        && ((verified() && request.resource.data.u == request.auth.uid) || isAdmin())
+        && getAfter(/databases/$(database)/documents/pids/$(request.resource.data.u)).data.p == pid;
+      allow update: if false;
+      allow delete: if isAdmin();
     }
 
-    // Wer Besitzer ist, trägt der Besitzer selbst in der Konsole ein (Anleitung, Schritt 7)
+    // ---------- geteilte Strecken (Polyrush) ----------
+    function trackOk(d) {
+      return d.keys().hasOnly(['o', 'by', 'code', 'at']) && d.o is string && d.o.matches('^[A-Za-z0-9]{16,32}$') && nameOk(d.by)
+        && str(d.code, 12000) && d.code.matches('^PR1\\.[A-Za-z0-9_-]+$') && str(d.at, 32);
+    }
+    match /tracks/{id} {
+      allow read: if true;
+      allow create: if ((verified() && notBanned() && ownsPid(request.resource.data.o)) || isAdmin()) && id.matches('^c[0-9a-f]{8}$') && trackOk(request.resource.data);
+      allow update: if ((verified() && notBanned() && ownsPid(resource.data.o)) || isAdmin()) && request.resource.data.o == resource.data.o && trackOk(request.resource.data);
+      allow delete: if (verified() && ownsPid(resource.data.o)) || isAdmin();
+    }
+
+    // ---------- Daumen hoch/runter ----------
+    // Öffentlich ist nur die Summe je Spiel (stats/likes). Die eigene Stimme liegt in votes/<konto>.
+    // Beide ändern sich immer zusammen (Transaktion) und immer nur für ein Spiel, das Feld `k` nennt es.
+    // Die Summe ändert sich genau um die geänderte Stimme.
+    function voteOk(v) { return v == null || v == 1 || v == -1; }
+    function votesConsistent(uid) {
+      let vp = /databases/$(database)/documents/votes/$(uid);
+      let sp = /databases/$(database)/documents/stats/likes;
+      let after = existsAfter(vp) ? getAfter(vp).data : {};
+      return voteCheck(after.get('k', ''), exists(vp) ? get(vp).data.get('g', {}) : {}, after.get('g', {}),
+        exists(sp) ? get(sp).data : {}, existsAfter(sp) ? getAfter(sp).data : {});
+    }
+    function voteCheck(k, vb, va, sb, sa) {
+      let ub = sb.get('up', {}).get(k, 0);
+      let ua = sa.get('up', {}).get(k, 0);
+      let db = sb.get('down', {}).get(k, 0);
+      let da = sa.get('down', {}).get(k, 0);
+      return k in voteGames() && voteOk(va.get(k, null))
+        && va.diff(vb).affectedKeys().hasOnly([k])
+        && sa.get('up', {}).diff(sb.get('up', {})).affectedKeys().hasOnly([k])
+        && sa.get('down', {}).diff(sb.get('down', {})).affectedKeys().hasOnly([k])
+        && ua - ub == (va.get(k, 0) == 1 ? 1 : 0) - (vb.get(k, 0) == 1 ? 1 : 0)
+        && da - db == (va.get(k, 0) == -1 ? 1 : 0) - (vb.get(k, 0) == -1 ? 1 : 0);
+    }
+    function votesShape(d) {
+      return d.keys().hasOnly(['g', 'k']) && d.g is map && d.g.keys().hasOnly(voteGames()) && d.g.size() <= 13 && str(d.get('k', ''), 20);
+    }
+    function countsShape(d) {
+      return d.keys().hasOnly(['up', 'down']) && d.get('up', {}) is map && d.get('down', {}) is map
+        && d.get('up', {}).keys().hasOnly(voteGames()) && d.get('down', {}).keys().hasOnly(voteGames());
+    }
+    match /votes/{uid} {
+      allow read: if own(uid) || isAdmin();
+      allow create, update: if (verified() && own(uid) && notBanned() && votesShape(request.resource.data) && votesConsistent(uid))
+        || (isAdmin() && votesShape(request.resource.data));
+      // löschen erst, wenn keine Stimme mehr darin steht (Konto löschen: Stimmen vorher einzeln zurücknehmen)
+      allow delete: if (verified() && own(uid) && resource.data.get('g', {}).size() == 0) || isAdmin();
+    }
+    match /stats/{doc} {
+      allow read: if true;
+      allow create, update: if doc == 'likes' && countsShape(request.resource.data)
+        && ((verified() && notBanned() && votesConsistent(request.auth.uid)) || isAdmin());
+      allow delete: if false;
+    }
+
+    // ---------- Spielerverzeichnis (für den Admin) ----------
+    // n: Name auf der Seite, o: zuletzt online benutzter Name, k: g Gast · u Konto unbestätigt · m Konto, s: zuletzt gesehen
+    function kindNow() {
+      return request.auth.token.firebase.sign_in_provider == 'anonymous' ? 'g' : (request.auth.token.email_verified == true ? 'm' : 'u');
+    }
+    function playerOk(d) {
+      return d.keys().hasOnly(['n', 'o', 'k', 's']) && d.s == request.time && d.k == kindNow()
+        && str(d.n, 18) && (d.n == '' || nameOk(d.n)) && str(d.o, 18) && (d.o == '' || nameOk(d.o));
+    }
+    match /players/{uid} {
+      allow read: if own(uid) || isAdmin();
+      allow create: if own(uid) && playerOk(request.resource.data);
+      // höchstens alle 5 Minuten, ausser der Name oder die Art des Kontos ändert sich
+      allow update: if (own(uid) && playerOk(request.resource.data)
+          && (request.resource.data.n != resource.data.get('n', '') || request.resource.data.o != resource.data.get('o', '')
+              || request.resource.data.k != resource.data.get('k', '') || request.time > resource.data.s + duration.value(5, 'm')))
+        || (isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['n', 'o'])
+              && str(request.resource.data.n, 18) && str(request.resource.data.o, 18));
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Sperren und gesperrte Namen: nur der Admin ----------
+    // bu: gesperrt bis · bp: für immer · bw: Grund · ba: wann · nb: gesperrter Name · na: wann
+    match /mod/{uid} {
+      allow read: if own(uid) || isAdmin();
+      allow create, update: if isAdmin() && request.resource.data.keys().hasOnly(['bu', 'bp', 'bw', 'ba', 'nb', 'na'])
+        && (!('bu' in request.resource.data) || request.resource.data.bu is timestamp)
+        && (!('bp' in request.resource.data) || request.resource.data.bp is bool)
+        && (!('bw' in request.resource.data) || str(request.resource.data.bw, 200))
+        && (!('ba' in request.resource.data) || request.resource.data.ba is timestamp)
+        && (!('nb' in request.resource.data) || str(request.resource.data.nb, 40))
+        && (!('na' in request.resource.data) || request.resource.data.na is timestamp);
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Einstellungen der Seite: nur der Admin, nur site/config ----------
+    function gameTextOk(m) {
+      return m is map && m.keys().hasOnly(['title', 'hook', 'tagline', 'badge'])
+        && str(m.get('title', ''), 40) && str(m.get('hook', ''), 140) && str(m.get('tagline', ''), 300) && str(m.get('badge', ''), 20);
+    }
+    function gText(gm, g) { return !(g in gm) || gameTextOk(gm[g]); }
+    function offOk(v) { return v == null || v == 1 || v == 2; }
+    function gamesTextOk(gm) {
+      return gm is map && gm.keys().hasOnly(games())
+        && gText(gm, 'wabbelball') && gText(gm, 'flaggen') && gText(gm, 'pcstore') && gText(gm, 'overdrive')
+        && gText(gm, 'bridge') && gText(gm, 'rope') && gText(gm, 'pinball') && gText(gm, 'aircraft')
+        && gText(gm, 'factory') && gText(gm, 'hoehenrausch') && gText(gm, 'firnwache') && gText(gm, 'polyrush');
+    }
+    // off: 1 = Pause (sichtbar, nicht spielbar), 2 = ausgeblendet
+    function gamesOffOk(m) {
+      return m is map && m.keys().hasOnly(games())
+        && offOk(m.get('wabbelball', null)) && offOk(m.get('flaggen', null)) && offOk(m.get('pcstore', null)) && offOk(m.get('overdrive', null))
+        && offOk(m.get('bridge', null)) && offOk(m.get('rope', null)) && offOk(m.get('pinball', null)) && offOk(m.get('aircraft', null))
+        && offOk(m.get('factory', null)) && offOk(m.get('hoehenrausch', null)) && offOk(m.get('firnwache', null)) && offOk(m.get('polyrush', null));
+    }
+    // Pause der ganzen Seite: on (von Hand), from/until (optional), plan + slots (Stundenplan, optional)
+    function tsOrNull(v) { return v == null || v is timestamp; }
+    function pauseOk(p) {
+      return p is map && p.keys().hasOnly(['on', 'from', 'until', 'plan', 'slots', 'title', 'text'])
+        && p.get('on', false) is bool && tsOrNull(p.get('from', null)) && tsOrNull(p.get('until', null))
+        && p.get('plan', false) is bool && str(p.get('slots', ''), 400)
+        && p.get('slots', '').matches('^([1-7]{1,7}[0-2][0-9][0-5][0-9]-[0-2][0-9][0-5][0-9](,[1-7]{1,7}[0-2][0-9][0-5][0-9]-[0-2][0-9][0-5][0-9]){0,15})?$')
+        && str(p.get('title', ''), 60) && str(p.get('text', ''), 300);
+    }
+    function configOk(d) {
+      return d.keys().hasOnly(['banner', 'games', 'off', 'pause', 'names', 'v'])
+        && str(d.get('banner', ''), 240) && gamesTextOk(d.get('games', {})) && gamesOffOk(d.get('off', {}))
+        && pauseOk(d.get('pause', {})) && str(d.get('names', ''), 20000) && (!('v' in d) || int(d.v, 0, 1000));
+    }
+    match /site/{name} {
+      allow read: if true;
+      allow create, update: if name == 'config' && isAdmin() && configOk(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Wer Admin ist, trägt der Besitzer selbst in der Konsole ein (Anleitung, Schritt 7)
     match /admins/{uid} {
       allow read: if own(uid);
       allow write: if false;
     }
 
-    // Vor- und Nachname: nur die Person selbst
+    // ---------- private Daten ----------
+    // Vor- und Nachname: nur die Person selbst. Die E-Mail-Adresse steht schon im Konto (Authentication)
+    // und wird hier nicht mehr gespeichert; ein alter Eintrag darf bleiben, bis er entfernt wird.
+    function userOk(d, o) {
+      return d.keys().hasOnly(['first', 'last', 'created', 'email']) && str(d.get('first', ''), 40) && str(d.get('last', ''), 40)
+        && (!('email' in d) || d.email == o.get('email', null));
+    }
+    // während einer Sperre (auch während der Löschung eines Kontos) keine neuen Einträge
     match /users/{uid} {
-      allow read, write: if member() && own(uid);
+      allow read: if member() && own(uid);
+      allow create: if member() && own(uid) && notBanned() && userOk(request.resource.data, {}) && request.resource.data.created == request.time;
+      allow update: if member() && own(uid) && notBanned() && userOk(request.resource.data, resource.data) && request.resource.data.get('created', null) == resource.data.get('created', null);
+      allow delete: if (member() && own(uid)) || isAdmin();
     }
 
-    // Spielstände in der Cloud: nur die Person selbst
+    // Spielstände in der Cloud: nur die Person selbst, nur bekannte Spielwerk-Einträge (shared/savekeys.js)
+    function saveKey(k) {
+      return k is string && k.size() <= 80
+        && k.matches('^(spielwerk[.](profile|site)|polyrush[.]v1|polyrush[.]ghost[.][A-Za-z0-9_-]{1,40}|firnwache[.]v1|hoehenrausch[.]v1|murmeli[.]v1|factorytycoon[.][a-z0-9_.]{1,40}|aircraftassembly[.][a-z0-9_.]{1,40}|bridgeengineer[.]v1|flaggenquiz[.]v1|pinball[.]v1|ropephysics[.]v1|overdrivex[.]v1|wabbelball[.]save|yopcs_save_v1|yopcs_settings)$')
+        && !k.matches('.*[.](bak|bad|broken|tmp)$');
+    }
+    function headId(k) { return 'k_' + k.replace('[.]', '%2E'); }
+    function saveOk(uid, key, d) {
+      return saveKey(d.k) && d.t is int && d.t >= 0 && d.st == request.time && d.v is string && d.v.size() <= 250000
+        && (('i' in d)
+          ? (d.keys().hasOnly(['k', 't', 'st', 'i', 'v']) && int(d.i, 1, 15) && key == headId(d.k) + '~' + string(d.i)
+             && getAfter(/databases/$(database)/documents/saves/$(uid)/keys/$(headId(d.k))).data.t == d.t
+             && d.i < getAfter(/databases/$(database)/documents/saves/$(uid)/keys/$(headId(d.k))).data.n)
+          : (d.keys().hasOnly(['k', 't', 'st', 'del', 'n', 'v']) && d.del is bool && int(d.n, 0, 16) && key == headId(d.k)
+             && (d.del == false || (d.n == 0 && d.v == ''))));
+    }
+    // der Admin darf Spielstände nur auflisten und löschen (Konto löschen, siehe ANLEITUNG.md)
     match /saves/{uid}/keys/{key} {
-      allow read, write: if member() && own(uid);
+      allow get: if member() && own(uid);
+      allow list: if (member() && own(uid)) || isAdmin();
+      allow create, update: if member() && own(uid) && notBanned() && saveOk(uid, key, request.resource.data);
+      allow delete: if (member() && own(uid)) || isAdmin();
+    }
+
+    // ---------- alte Bestenliste (vor dem Umbau) ----------
+    // Wird beim nächsten Anmelden übernommen (shared/net.js) oder vom Admin und dabei nur als übernommen
+    // markiert (moved), damit die alte Seite bei einem Rückfall weiter funktioniert. Gelöscht wird später
+    // vom Admin (Wartung). Neu schreiben geht nicht mehr.
+    match /lb/{uid} {
+      allow read: if true;
+      allow create: if false;
+      allow update: if ((verified() && own(uid)) || isAdmin())
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['moved']) && request.resource.data.moved == true;
+      allow delete: if (verified() && own(uid)) || isAdmin();
+
+      match /ghosts/{track} {
+        allow read: if true;
+        allow create, update: if false;
+        allow delete: if (verified() && own(uid)) || isAdmin();
+      }
     }
   }
 }

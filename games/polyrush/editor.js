@@ -157,6 +157,8 @@ export function encodeTrack(t) {
 
 export function decodeTrack(code) {
   try {
+    // the length is checked before anything is decoded (shared tracks are at most 12000 characters)
+    if (String(code).length > 20000) return null;
     const m = String(code).trim().match(/PR1\.([A-Za-z0-9_-]+)/);
     if (!m) return null;
     const o = JSON.parse(b64u.dec(m[1]));

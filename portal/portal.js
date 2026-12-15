@@ -2,9 +2,12 @@
 // Routes are plain hashes (#hoehenrausch, #firnwache, #polyrush, #bestenlisten, #profil).
 import { GAMES, byId, ALIAS } from './catalog.js';
 import { lb, profile } from '../shared/net.js';
-import { platform, account } from '../shared/backend.js';
+import { platform, account, moderation, directory } from '../shared/backend.js';
 import { cloud } from '../shared/cloudsave.js';
-import { setupAccountUi, paintAccount } from './account.js';
+import { setupAccountUi, paintAccount, renameDialog, trySetName } from './account.js';
+import { siteCfg, SITE_DOC, applySiteCfg, loadCachedCfg, toStore, gameState } from './site.js';
+import { setupAdmin, adminPage, adminBusy } from './admin.js';
+import * as pause from './pause.js';
 import { TRACKS } from '../games/polyrush/tracks.js';
 import { fmtTime, MEDALS } from '../games/polyrush/common.js';
 import { fwDaily } from '../games/firnwache/daily.js';
@@ -358,33 +361,14 @@ function playersText(id) {
   return n ? `${n} Spieler` : '';
 }
 const statsText = (id) => [playersText(id), ratingText(id)].filter(Boolean).join(' · ');
-const badge = (g) => (g.isNew ? '<span class="sw-badge">Neu</span>' : g.badge ? `<span class="sw-badge">${esc(g.badge)}</span>` : '');
+const badge = (g) => (gameState(g.id) === 1 ? '<span class="sw-badge sw-paused">Pause</span>' : gameState(g.id) === 2 ? '<span class="sw-badge sw-paused">Ausgeblendet</span>' : g.isNew ? '<span class="sw-badge">Neu</span>' : g.badge ? `<span class="sw-badge">${esc(g.badge)}</span>` : '');
 const hook = (g) => g.hook || g.tagline;
 
-// ---------- site texts: the owner's changes on top of catalog.js ----------
-// Only what the owner changes is stored, in one document (`site/config`); everything else is the default from the code.
-const SITE_DOC = 'site/config';
-const BADGE_STD = ['', 'Neu', 'Update'];
-const BASE = new Map(GAMES.map((g) => [g.id, { title: g.title, hook: g.hook, tagline: g.tagline, isNew: !!g.isNew, badge: g.badge || '' }]));
-const baseBadge = (id) => { const b = BASE.get(id); return b.isNew ? 'Neu' : b.badge; };
-const textOr = (v, d) => (typeof v === 'string' && v.trim() ? v : d);
-let siteCfg = { banner: '', games: {} };
-function applySiteCfg(cfg) {
-  const games = cfg && typeof cfg.games === 'object' && cfg.games ? cfg.games : {};
-  siteCfg = { banner: typeof cfg?.banner === 'string' ? cfg.banner : '', games };
-  for (const g of GAMES) {
-    const b = BASE.get(g.id), o = games[g.id] && typeof games[g.id] === 'object' ? games[g.id] : {};
-    g.title = textOr(o.title, b.title);
-    g.hook = textOr(o.hook, b.hook);
-    g.tagline = textOr(o.tagline, b.tagline);
-    if (typeof o.badge === 'string') { g.isNew = false; g.badge = o.badge; }
-    else { g.isNew = b.isNew; g.badge = b.badge; }
-  }
-}
+// ---------- the owner's settings (portal/site.js), the pause and bans ----------
+const bannerHtml = () => (siteCfg.banner ? `<div class="sw-banner"><span class="sw-eyebrow">Ankündigung</span><p>${esc(siteCfg.banner)}</p></div>` : '');
 let owner = null; // null until the viewer is known, then true or false
 let siteDb = null;
 let siteSaving = false;
-const bannerHtml = () => (siteCfg.banner ? `<div class="sw-banner"><span class="sw-eyebrow">Ankündigung</span><p>${esc(siteCfg.banner)}</p></div>` : '');
 function setAdminLinks() { $('sw-admin-nav').hidden = !owner; $('sw-admin-tab').hidden = !owner; }
 // the owner is whoever has an entry in admins/<uid> in the database (see ANLEITUNG.md)
 function followOwner() {
@@ -392,11 +376,18 @@ function followOwner() {
   if (o === owner) return;
   owner = o;
   setAdminLinks();
+  gate();
   if (route() === 'admin') render();
+  else if (owner !== null) render();
 }
+// games the visitor can see: hidden ones are left out (the owner sees all of them)
+const shownGames = () => (owner === true ? GAMES : GAMES.filter((g) => gameState(g.id) < 2));
+const playable = (id) => owner === true || gameState(id) === 0;
+
 async function bootSite() {
   followOwner();
   account.on(followOwner);
+  moderation.on(() => { gate(); renameDialog(); });
   let store = null;
   try { store = await platform.use('db'); } catch { store = null; }
   if (!account.configured || account.status === 'error') { owner = false; setAdminLinks(); if (route() === 'admin') render(); }
@@ -405,102 +396,127 @@ async function bootSite() {
   try {
     store.doc(SITE_DOC).onSnapshot(
       (snap) => { applySiteCfg(snap.exists ? snap.data() : null); siteChanged(); },
-      (e) => console.warn('Texte der Seite nicht verbunden:', e),
+      (e) => console.warn('Einstellungen der Seite nicht verbunden:', e),
     );
   } catch (e) { console.warn(e); }
 }
 function siteChanged() {
+  gate();
+  renameDialog();
   if (route() !== 'admin') { render(); return; }
   // never replace a form the owner is typing in
-  if (!view.contains(document.activeElement)) adminPage();
+  if (!adminBusy()) adminPage();
 }
-// what the owner's form says, compared with the default: only real changes are stored
-function overrideFor(id, d) {
-  const b = BASE.get(id), o = {};
-  for (const k of ['title', 'hook', 'tagline']) { const v = String(d[k] ?? '').trim(); if (v && v !== b[k]) o[k] = v; }
-  const badge = String(d.badge === 'custom' ? d.badgeText ?? '' : d.badge ?? '').trim().slice(0, 20);
-  if (badge !== baseBadge(id)) o.badge = badge;
-  return o;
-}
-async function saveSiteCfg(cfg) {
-  if (owner !== true) return toast('Nur der Besitzer kann speichern.');
-  if (!siteDb) return toast('Keine Datenbank verbunden. Nichts gespeichert.');
-  if (siteSaving) return toast('Es wird noch gespeichert.');
+// patch: the parts of the settings that change; everything else stays
+async function saveSiteCfg(patch, message = 'Gespeichert') {
+  if (owner !== true) { toast('Nur der Besitzer kann speichern.'); return false; }
+  if (!siteDb) { toast('Keine Datenbank verbunden. Nichts gespeichert.'); return false; }
+  if (siteSaving) { toast('Es wird noch gespeichert.'); return false; }
   siteSaving = true;
   try {
-    await siteDb.doc(SITE_DOC).set(cfg);
-    applySiteCfg(cfg);
-    toast('Gespeichert');
-    adminPage();
+    const next = { ...siteCfg, ...patch };
+    await siteDb.doc(SITE_DOC).set(toStore(next, siteDb.ts));
+    applySiteCfg(next);
+    toast(message);
+    gate();
+    return true;
   } catch (e) {
     console.warn(e);
-    toast('Speichern hat nicht geklappt. Versuch es nochmals.');
+    toast(e?.code === 'not_granted' ? 'Nicht gespeichert: Die neuen Regeln sind in Firebase noch nicht veröffentlicht, oder die E-Mail ist nicht bestätigt.' : 'Speichern hat nicht geklappt. Versuch es nochmals.');
+    return false;
   } finally { siteSaving = false; }
 }
-const adminHead = (t) => `<div class="sw-page-head"><span class="sw-eyebrow">Besitzer</span><h1 class="sw-display">Admin</h1><p>${esc(t)}</p></div>`;
-function adminGameForm(g) {
-  const o = siteCfg.games[g.id] || {}, edited = Object.keys(o).length > 0;
-  const bd = g.isNew ? 'Neu' : g.badge || '';
-  const sel = BADGE_STD.includes(bd) ? bd : 'custom';
-  const b = BASE.get(g.id);
-  return `<form class="sw-panel sw-admin-game" data-id="${esc(g.id)}" style="--game:${esc(g.accent)}">
-    <div class="sw-panel-h"><h3>${esc(b.title)}</h3><span class="sw-note">${edited ? 'Geändert' : 'Standard'}</span></div>
-    <label class="sw-field"><span>Titel</span><input name="title" maxlength="40" value="${esc(g.title)}" placeholder="${esc(b.title)}"></label>
-    <label class="sw-field"><span>Kurzbeschreibung · Karte und Suche</span><input name="hook" maxlength="140" value="${esc(g.hook)}"></label>
-    <label class="sw-field"><span>Text auf der Spielseite</span><textarea name="tagline" maxlength="300" rows="2">${esc(g.tagline)}</textarea></label>
-    <div class="sw-field-row">
-      <label class="sw-field"><span>Badge</span><select name="badge">
-        <option value=""${sel === '' ? ' selected' : ''}>Kein Badge</option>
-        <option value="Neu"${sel === 'Neu' ? ' selected' : ''}>Neu</option>
-        <option value="Update"${sel === 'Update' ? ' selected' : ''}>Update</option>
-        <option value="custom"${sel === 'custom' ? ' selected' : ''}>Eigener Text</option>
-      </select></label>
-      <label class="sw-field" data-custom${sel === 'custom' ? '' : ' hidden'}><span>Eigener Badge-Text</span><input name="badgeText" maxlength="20" value="${sel === 'custom' ? esc(bd) : ''}"></label>
-    </div>
-    <div class="sw-row">
-      <button class="sw-btn2" type="submit">Speichern</button>
-      <button class="sw-ghost sw-sm" type="button" data-reset${edited ? '' : ' disabled'}>Auf Standard zurücksetzen</button>
-    </div>
-  </form>`;
+setupAdmin({ view, toast, save: saveSiteCfg, owner: () => owner, db: () => !!siteDb, dbApi: () => siteDb });
+
+// The closed screens: a ban of this player comes first, then the pause of the site. The owner sees
+// the site as always, with a line saying what visitors see. Checked again at every change of the
+// settings, of the ban, and at the moment a countdown or the timetable says so.
+let gateTimer = 0, noticeTimer = 0;
+function gate() {
+  clearTimeout(gateTimer);
+  const now = Date.now();
+  const isOwner = owner === true;
+  let wake = 60e3;
+  const st = pause.pauseState(siteCfg.pause, now);
+  if (moderation.banned && !isOwner) {
+    const until = moderation.banPerm ? null : moderation.banUntil;
+    leaveGame();
+    pause.show({
+      kind: 'ban', title: until ? 'Du hast eine Pause' : 'Du bist gesperrt',
+      text: moderation.banWhy ? `Grund: ${moderation.banWhy}` : until ? 'Der Besitzer der Seite hat dich für eine Weile gesperrt.' : 'Der Besitzer der Seite hat deinen Zugang gesperrt.',
+      until, onZero: () => gate(),
+    });
+    if (until) wake = Math.min(wake, until - now + 50);
+  } else if (st.closed && !isOwner) {
+    leaveGame();
+    const p = siteCfg.pause || {};
+    pause.show({
+      kind: 'pause', title: p.title || 'Spielwerk macht Pause',
+      text: p.text || (st.until ? 'Die Seite ist gerade gesperrt, aber nicht mehr lange.' : 'Die Seite ist gerade gesperrt. Schau später wieder vorbei.'),
+      until: st.until, onZero: () => gate(), owner: account.configured && account.status !== 'member' ? ownerLogin : null,
+    });
+    if (st.until) wake = Math.min(wake, st.until - now + 50);
+  } else {
+    const was = pause.shown();
+    pause.hide();
+    if (was) render();
+    // the owner's line and the next closure follow the clock too
+    const t = st.closed ? st.until : st.next;
+    if (t) wake = Math.min(wake, t - now + 50);
+  }
+  notice(st, isOwner);
+  gameGuard();
+  gateTimer = setTimeout(gate, Math.max(500, Math.min(wake, 60e3)));
 }
-function adminPage() {
-  if (owner === null) { view.innerHTML = adminHead('Wird geprüft …'); return; }
-  // anyone who is not the owner is sent back to the start page; nothing of the admin is shown
-  if (owner === false) { location.hash = ''; return; }
-  view.innerHTML = `
-    ${adminHead('Titel, Texte, Badges und die Ankündigung. Nur du kannst speichern, alle anderen sehen die Änderungen direkt.')}
-    ${siteDb ? '' : '<p class="sw-status sw-off">Keine Datenbank verbunden: Änderungen können nicht gespeichert werden.</p>'}
-    <section class="sw-panel">
-      <div class="sw-panel-h"><h2>Ankündigung</h2><span class="sw-note">Erscheint oben auf der Startseite. Leer lassen = keine.</span></div>
-      <form class="sw-form" id="sw-banner-form">
-        <label class="sw-field"><span>Text</span><textarea id="sw-banner-in" maxlength="240" rows="2">${esc(siteCfg.banner)}</textarea></label>
-        <div class="sw-row"><button class="sw-btn2" type="submit">Ankündigung speichern</button></div>
-      </form>
-    </section>
-    <section>
-      <div class="sw-sec-head"><h2>Spiele</h2><span class="sw-muted">Leeres Feld = Standardtext aus dem Code</span></div>
-      <div class="sw-admin-list">${GAMES.map(adminGameForm).join('')}</div>
-    </section>`;
-  $('sw-banner-form').addEventListener('submit', (e) => {
+// a line under the header: for the owner what visitors see, for visitors a pause that comes soon
+function notice(st, isOwner) {
+  let el = $('sw-notice');
+  clearInterval(noticeTimer);
+  const soon = !isOwner && !st.closed && st.next && st.next - Date.now() < 30 * 60e3;
+  const text = isOwner && st.closed ? `Für Besucher macht Spielwerk gerade Pause${st.until ? ` (bis ${pause.when(st.until)})` : ''}. Du siehst die Seite als Besitzer.` : '';
+  if (!text && !soon) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'sw-notice';
+    el.className = 'sw-notice';
+    el.setAttribute('role', 'status');
+    document.querySelector('.sw-top')?.after(el);
+  }
+  if (soon) {
+    const tick = () => { const r = st.next - Date.now(); if (r <= 0) { clearInterval(noticeTimer); gate(); return; } el.innerHTML = `Spielwerk macht in <b>${pause.short(r)}</b> Pause.`; };
+    tick();
+    noticeTimer = setInterval(tick, 1000);
+  } else el.innerHTML = `${esc(text)} <a href="#admin">Admin</a>`;
+}
+// a game that was switched off while it is open: the player is led out (the game saves on the way)
+function gameGuard() {
+  if (current && !playable(current.id)) {
+    const g = byId(current.id);
+    unmountGame();
+    toast(`${g?.title || 'Dieses Spiel'} macht gerade Pause. Dein Spielstand ist gespeichert.`);
+    render();
+  }
+}
+function leaveGame() { if (current) unmountGame(); if (document.body.classList.contains('sw-theater')) theater(false); }
+// the owner signs in from the pause screen
+function ownerLogin() {
+  const wrap = document.createElement('div');
+  wrap.className = 'sw-modal';
+  wrap.innerHTML = `<div class="sw-modal-box" role="dialog" aria-modal="true" aria-label="Anmelden">
+    <span class="sw-eyebrow">Besitzer</span><h2 class="sw-display">Anmelden</h2>
+    <form class="sw-form" id="sw-ol"><label class="sw-field"><span>E-Mail-Adresse</span><input name="email" type="email" autocomplete="email" required></label>
+    <label class="sw-field"><span>Passwort</span><input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="sw-status sw-warn" id="sw-ol-err" hidden></p>
+    <div class="sw-row"><button class="sw-btn2" type="submit">Anmelden</button><button class="sw-ghost sw-sm" type="button" data-x>Abbrechen</button></div></form></div>`;
+  document.body.appendChild(wrap);
+  const close = () => wrap.remove();
+  wrap.querySelector('[data-x]').addEventListener('click', close);
+  wrap.querySelector('#sw-ol').addEventListener('submit', async (e) => {
     e.preventDefault();
-    saveSiteCfg({ banner: $('sw-banner-in').value.trim().slice(0, 240), games: { ...siteCfg.games } });
+    const v = Object.fromEntries(new FormData(e.target));
+    try { await account.signIn(v.email, v.password); close(); toast('Angemeldet'); } catch (err) { const x = wrap.querySelector('#sw-ol-err'); x.textContent = err?.message || 'Das hat nicht geklappt.'; x.hidden = false; }
   });
-  view.querySelectorAll('.sw-admin-game').forEach((f) => {
-    const id = f.dataset.id;
-    f.querySelector('[name="badge"]').addEventListener('change', (e) => { f.querySelector('[data-custom]').hidden = e.target.value !== 'custom'; });
-    f.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const o = overrideFor(id, Object.fromEntries(new FormData(f)));
-      const games = { ...siteCfg.games };
-      if (Object.keys(o).length) games[id] = o; else delete games[id];
-      saveSiteCfg({ banner: siteCfg.banner, games });
-    });
-    f.querySelector('[data-reset]').addEventListener('click', () => {
-      const games = { ...siteCfg.games };
-      delete games[id];
-      saveSiteCfg({ banner: siteCfg.banner, games });
-    });
-  });
+  setTimeout(() => wrap.querySelector('input')?.focus(), 30);
 }
 
 // ---------- routing ----------
@@ -579,9 +595,9 @@ setupAccountUi({
 // they had just been played. Each submit only writes what beats the stored entry.
 const pushedBests = new Set();
 function pushLocalBests() {
-  const uid = lb.uid;
+  const uid = lb.acct;
   if (!lb.online || !lb.canWrite || !lb.loaded || !uid || pushedBests.has(uid)) return;
-  if (cloud.state !== 'idle' || cloud.uid !== uid) return; // only once this device's saves belong to this account
+  if (cloud.state !== 'idle' || cloud.uid !== account.uid) return; // only once this device's saves belong to this account
   pushedBests.add(uid);
   const name = profile.name, mineDoc = lb.myDoc() || {};
   const run = (f) => { try { f(); } catch (e) { console.warn('Spielwerk: Bestwert nicht übernommen', e); } };
@@ -634,27 +650,28 @@ function card(g) {
   </a>`;
 }
 
-const FILTERS = [['alle', 'Alle'], ...[...new Set(GAMES.map((g) => g.genre))].map((x) => [x, x]), ['Controller', 'Mit Controller'], ['Touch', 'Auf dem Handy']];
+const FILTERS = () => [['alle', 'Alle'], ...[...new Set(shownGames().map((g) => g.genre))].map((x) => [x, x]), ['Controller', 'Mit Controller'], ['Touch', 'Auf dem Handy']];
 let filter = 'alle';
 const matches = (g, f) => f === 'alle' || g.genre === f || g.tags.includes(f);
-const filtered = () => GAMES.filter((g) => matches(g, filter));
+const filtered = () => shownGames().filter((g) => matches(g, filter));
 
 // the stage: one game at a time, the filmstrip below picks another and counts down to the next
 let heroIdx = null, heroAuto = true;
+let heroList = GAMES;
 function heroShow(i, restart) {
   const hero = $('sw-hero');
-  if (!hero) return;
-  heroIdx = ((i % GAMES.length) + GAMES.length) % GAMES.length;
-  const g = GAMES[heroIdx], b = board(g.id), m = mine(g.id), stats = statsText(g.id);
+  if (!hero || !heroList.length) return;
+  heroIdx = ((i % heroList.length) + heroList.length) % heroList.length;
+  const g = heroList[heroIdx], b = board(g.id), m = mine(g.id), stats = statsText(g.id);
   hero.style.setProperty('--game', g.accent);
   const imgs = [...$('sw-hero-bg').children];
-  for (const k of [heroIdx, (heroIdx + 1) % GAMES.length]) if (!imgs[k].getAttribute('src')) imgs[k].src = imgs[k].dataset.src;
+  for (const k of [heroIdx, (heroIdx + 1) % heroList.length]) if (imgs[k] && !imgs[k].getAttribute('src')) imgs[k].src = imgs[k].dataset.src;
   imgs.forEach((im, k) => im.classList.toggle('sw-on', k === heroIdx));
   $('sw-hero-text').innerHTML = `
     <div class="sw-row">${badge(g)}<span class="sw-genre"><i></i>${esc(g.genre)}</span>${stats ? `<span class="sw-stat">${esc(stats)}</span>` : ''}</div>
     <h1 class="sw-display"><a href="#${g.id}">${esc(g.title)}</a></h1>
     <p>${esc(g.tagline)}</p>
-    <div class="sw-row"><a class="sw-play" href="#${g.id}" data-intent="play">${ICON.play}${m ? 'Weiterspielen' : 'Spielen'}</a><a class="sw-ghost" href="#${g.id}">Mehr zum Spiel</a></div>`;
+    <div class="sw-row">${playable(g.id) ? `<a class="sw-play" href="#${g.id}" data-intent="play">${ICON.play}${m ? 'Weiterspielen' : 'Spielen'}</a>` : '<span class="sw-badge sw-soft">Macht gerade Pause</span>'}<a class="sw-ghost" href="#${g.id}">Mehr zum Spiel</a></div>`;
   $('sw-hero-side').innerHTML = `
     <span class="sw-eyebrow">Bestenliste · ${esc(b.metric)}</span>
     <div class="sw-rows">${rowsHtml(b.rows, b.cell, 'Noch kein Eintrag. Platz 1 ist frei.', 3)}</div>
@@ -668,16 +685,17 @@ function heroShow(i, restart) {
 }
 
 function homeShell() {
-  if (heroIdx == null) heroIdx = Math.max(0, GAMES.findIndex((g) => g.isNew));
+  heroList = shownGames();
+  if (heroIdx == null) heroIdx = Math.max(0, heroList.findIndex((g) => g.isNew));
   view.innerHTML = `
     <div id="sw-banner"></div>
     <section class="sw-hero" id="sw-hero" aria-label="Spiele im Rampenlicht">
-      <div class="sw-hero-bg" id="sw-hero-bg">${GAMES.map((g) => `<img alt="" data-src="${g.images.hero}">`).join('')}</div>
+      <div class="sw-hero-bg" id="sw-hero-bg">${heroList.map((g) => `<img alt="" data-src="${g.images.hero}">`).join('')}</div>
       <div class="sw-hero-body">
         <div class="sw-hero-text" id="sw-hero-text"></div>
         <aside class="sw-hero-side" id="sw-hero-side" aria-label="Bestenliste"></aside>
       </div>
-      <div class="sw-strip" id="sw-strip" role="tablist" aria-label="Spiel wählen">${GAMES.map((g) => `<button type="button" role="tab" aria-label="${esc(g.title)}" title="${esc(g.title)}"><img src="${g.images.frames[0]}" alt="" loading="lazy"><span><i></i></span></button>`).join('')}</div>
+      <div class="sw-strip" id="sw-strip" role="tablist" aria-label="Spiel wählen">${heroList.map((g) => `<button type="button" role="tab" aria-label="${esc(g.title)}" title="${esc(g.title)}"><img src="${g.images.frames[0]}" alt="" loading="lazy"><span><i></i></span></button>`).join('')}</div>
     </section>
     <section id="sw-sec-games"></section>
     <section id="sw-sec-champs"></section>
@@ -695,27 +713,29 @@ function gamesFill() {
   const el = $('sw-sec-games');
   if (!el) return;
   el.innerHTML = `
-    <div class="sw-sec-head"><h2>Alle Spiele</h2><span class="sw-muted">${GAMES.length} Spiele, alle direkt im Browser</span>
+    <div class="sw-sec-head"><h2>Alle Spiele</h2><span class="sw-muted">${shownGames().length} Spiele, alle direkt im Browser</span>
       <button class="sw-ghost sw-sm sw-sp" id="sw-random" type="button">${ICON.dice}Zufallsspiel</button></div>
-    <div class="sw-chips" role="group" aria-label="Filter">${FILTERS.map(([v, l]) => `<button class="sw-chip" type="button" data-f="${esc(v)}" aria-pressed="${v === filter}">${esc(l)}${v === 'alle' ? '' : `<small>${GAMES.filter((g) => matches(g, v)).length}</small>`}</button>`).join('')}</div>
+    <div class="sw-chips" role="group" aria-label="Filter">${FILTERS().map(([v, l]) => `<button class="sw-chip" type="button" data-f="${esc(v)}" aria-pressed="${v === filter}">${esc(l)}${v === 'alle' ? '' : `<small>${shownGames().filter((g) => matches(g, v)).length}</small>`}</button>`).join('')}</div>
     <div class="sw-grid" id="sw-grid">${filtered().map(card).join('') || '<p class="sw-none">Kein Spiel passt zu diesem Filter.</p>'}</div>`;
   el.querySelectorAll('.sw-chip').forEach((b) => b.addEventListener('click', () => { filter = b.dataset.f; gamesFill(); }));
   $('sw-random').addEventListener('click', () => {
-    const pool = filtered().length ? filtered() : GAMES;
+    const pool = (filtered().length ? filtered() : shownGames()).filter((g) => playable(g.id));
+    if (!pool.length) return;
     location.hash = '#' + pool[Math.floor(Math.random() * pool.length)].id;
   });
   wireCards(el);
 }
 
 function home() {
-  if (!$('sw-hero')) homeShell(); else heroShow(heroIdx, false);
+  // the stage is built again when the list of games changed (a game switched on or off)
+  if (!$('sw-hero') || heroList.map((g) => g.id).join() !== shownGames().map((g) => g.id).join()) homeShell(); else heroShow(heroIdx, false);
   const bn = $('sw-banner');
   if (bn) bn.innerHTML = bannerHtml();
   gamesFill();
   // one line per game: who leads, and where you stand
   $('sw-sec-champs').innerHTML = `
     <div class="sw-sec-head"><h2>Rekordhalter</h2><span class="sw-muted">Wer gerade vorne liegt</span><a class="sw-more-link sw-sp" href="#bestenlisten">Alle Bestenlisten${ICON.arrow}</a></div>
-    <div class="sw-champs">${GAMES.map((g) => {
+    <div class="sw-champs">${shownGames().map((g) => {
       const b = board(g.id), top = b.rows[0], mi = b.rows.findIndex((r) => r.me);
       return `<a class="sw-champ" href="#bestenlisten" data-board="${g.id}">
         <img src="${g.images.frames[0]}" alt="" loading="lazy">
@@ -760,12 +780,18 @@ const small = () => matchMedia('(max-width: 760px)').matches || (matchMedia('(po
 
 function related(g) {
   const score = (x) => (x.genre === g.genre ? 3 : 0) + x.tags.filter((t) => g.tags.includes(t)).length;
-  return GAMES.filter((x) => x.id !== g.id).map((x, i) => [x, score(x), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).slice(0, 4).map((x) => x[0]);
+  return shownGames().filter((x) => x.id !== g.id).map((x, i) => [x, score(x), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).slice(0, 4).map((x) => x[0]);
 }
 
 function gamePage(g) {
   if (current && current.id === g.id && $('sw-frame')) { pendingIntent = null; refreshGameSide(g); return; }
-  const intent = pendingIntent;
+  // a hidden game is not there for visitors (its data stays)
+  if (gameState(g.id) === 2 && owner !== true) {
+    pendingIntent = null;
+    view.innerHTML = `<div class="sw-page-head"><span class="sw-eyebrow">Spiel</span><h1 class="sw-display">Gerade nicht verfügbar</h1><p>Dieses Spiel ist im Moment ausgeschaltet. Deine Spielstände und die Bestenliste bleiben erhalten.</p></div><a class="sw-more-link" href="#">${ICON.back}Alle Spiele</a>`;
+    return;
+  }
+  const intent = playable(g.id) ? pendingIntent : null;
   pendingIntent = null;
   const tabs = DEVICES.filter(([k]) => g.controls[k]);
   const shots = [g.images.hero, ...g.images.frames];
@@ -786,8 +812,8 @@ function gamePage(g) {
               <div class="sw-row">${badge(g)}<span class="sw-genre"><i></i>${esc(g.genre)}</span></div>
               <h1 class="sw-display">${esc(g.title)}</h1>
               <p>${esc(hook(g))}</p>
-              <button class="sw-play" id="sw-play" type="button">${ICON.play}Spielen</button>
-              <small>${esc(hint)}</small>
+              ${playable(g.id) ? `<button class="sw-play" id="sw-play" type="button">${ICON.play}Spielen</button>
+              <small>${esc(hint)}${gameState(g.id) && owner === true ? ' · Für Besucher ausgeschaltet, du kannst es testen.' : ''}</small>` : '<span class="sw-badge sw-paused">Macht gerade Pause</span><small>Dieses Spiel ist im Moment ausgeschaltet. Deine Spielstände und die Bestenliste bleiben erhalten.</small>'}
             </div>
           </div>
         </div>
@@ -824,7 +850,7 @@ function gamePage(g) {
       </div>
     </section>
     <section>
-      <div class="sw-sec-head"><h2>Mehr Spiele</h2><a class="sw-more-link sw-sp" href="#">Alle ${GAMES.length} ansehen${ICON.arrow}</a></div>
+      <div class="sw-sec-head"><h2>Mehr Spiele</h2><a class="sw-more-link sw-sp" href="#">Alle ${shownGames().length} ansehen${ICON.arrow}</a></div>
       <div class="sw-grid">${related(g).map(card).join('')}</div>
     </section>`;
   const keys = (k) => { $('sw-keys').innerHTML = g.controls[k].map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join(''); };
@@ -839,7 +865,7 @@ function gamePage(g) {
     });
   });
   view.querySelectorAll('[data-shot]').forEach((b) => b.addEventListener('click', () => openShots(shots, +b.dataset.shot, b)));
-  $('sw-play').addEventListener('click', () => play(g, null));
+  $('sw-play')?.addEventListener('click', () => play(g, null));
   $('sw-theater').addEventListener('click', () => theater(!document.body.classList.contains('sw-theater')));
   $('sw-fs').addEventListener('click', fullscreen);
   if (!canFullscreen()) $('sw-fs').hidden = true;
@@ -885,6 +911,7 @@ function vote(id, v) {
 
 async function play(g, intent) {
   if (current || play.token) return;
+  if (!playable(g.id)) { toast(`${g.title} macht gerade Pause.`); return; }
   const splash = $('sw-splash'), frame = $('sw-frame');
   splash.hidden = true;
   const loading = document.createElement('div');
@@ -987,7 +1014,8 @@ addEventListener('hashchange', closeShots);
 function boards(live) {
   // a live update must not close an open list of tracks or machines
   if (live && document.activeElement?.id === 'sw-bpick' && $('sw-bl')) return;
-  const g = byId(boardGame) || GAMES[0], b = board(g.id), cell = b.cellFull || b.cell;
+  const games = shownGames();
+  const g = games.find((x) => x.id === boardGame) || games[0] || GAMES[0], b = board(g.id), cell = b.cellFull || b.cell;
   const mi = b.rows.findIndex((r) => r.me);
   const pod = (k) => {
     const r = b.rows[k];
@@ -1000,7 +1028,7 @@ function boards(live) {
   const rest = b.rows.slice(3, 50);
   view.innerHTML = `
     <div class="sw-page-head"><h1 class="sw-display">Bestenlisten</h1><p>Bestwerte aller, die diese Seite öffnen. Wähl ein Spiel und sieh, wer vorne liegt.</p></div>
-    <div class="sw-btabs" role="tablist" aria-label="Spiel">${GAMES.map((x) => `<button class="sw-btab" type="button" role="tab" data-g="${x.id}" aria-selected="${x.id === g.id}"><img src="${x.images.frames[0]}" alt="" loading="lazy">${esc(x.title)}</button>`).join('')}</div>
+    <div class="sw-btabs" role="tablist" aria-label="Spiel">${games.map((x) => `<button class="sw-btab" type="button" role="tab" data-g="${x.id}" aria-selected="${x.id === g.id}"><img src="${x.images.frames[0]}" alt="" loading="lazy">${esc(x.title)}</button>`).join('')}</div>
     <div class="sw-bl" id="sw-bl" style="--game:${esc(g.accent)}">
       <section class="sw-panel">
         <div class="sw-panel-h"><div><span class="sw-eyebrow">${esc(b.metric)}</span><h2>${esc(g.title)}</h2></div>${pickerHtml(b, 'sw-bpick')}</div>
@@ -1012,11 +1040,12 @@ function boards(live) {
         <div class="sw-panel">
           <span class="sw-eyebrow">Dein Platz</span>
           ${mi >= 0 ? `<div class="sw-place">${mi + 1}.<small>von ${b.rows.length} · ${cell(b.rows[mi])}${mi > 0 ? `<br>Vor dir: ${esc(b.rows[mi - 1].name)}` : '<br>Du führst die Liste an.'}</small></div>` : `<p class="sw-note">Du stehst noch nicht in dieser Liste. Spiel ${esc(g.title)}, dann erscheint dein Bestwert hier.</p>`}
-          <a class="sw-play sw-sm" href="#${g.id}" data-intent="play" style="justify-self:start">${ICON.play}${esc(g.title)} spielen</a>
+          ${playable(g.id) ? `<a class="sw-play sw-sm" href="#${g.id}" data-intent="play" style="justify-self:start">${ICON.play}${esc(g.title)} spielen</a>` : '<span class="sw-note">Dieses Spiel macht gerade Pause.</span>'}
         </div>
         <div class="sw-panel">
           <span class="sw-eyebrow">So wird gewertet</span>
           <p class="sw-note">${esc(b.note)}</p>
+          <p class="sw-note">Die Werte meldet das Spiel selbst. Spielwerk prüft Format und Grenzen, kann ein Ergebnis ohne eigenen Server aber nicht nachspielen.</p>
           ${statusHtml()}
         </div>
       </aside>
@@ -1056,11 +1085,11 @@ function profilePage(keepInput) {
   // do not replace the fields while someone types in them
   const ae = document.activeElement;
   if (keepInput && (ae?.id === 'sw-pname' || ($('sw-account')?.contains(ae) && ae.tagName === 'INPUT'))) return;
-  const states = GAMES.map((g) => [g, mine(g.id)]);
+  const states = shownGames().map((g) => [g, mine(g.id)]);
   const started = states.filter(([, m]) => m).length;
   const stars = (beLocal()?.stars || 0) + (rpSave()?.stars || 0);
-  const firsts = lb.online ? GAMES.filter((g) => board(g.id).rows[0]?.me).length : null;
-  const liked = GAMES.filter((g) => likeInfo(g.id).mine === 1);
+  const firsts = lb.online ? shownGames().filter((g) => board(g.id).rows[0]?.me).length : null;
+  const liked = shownGames().filter((g) => likeInfo(g.id).mine === 1);
   // played games first, in the order of the catalogue
   states.sort((a, b) => !!b[1] - !!a[1]);
   view.innerHTML = `
@@ -1076,7 +1105,7 @@ function profilePage(keepInput) {
     </section>
     <section class="sw-panel sw-account" id="sw-account" aria-label="Konto"></section>
     <section class="sw-sums" aria-label="Überblick">
-      <div class="sw-sum"><span class="sw-eyebrow">Spiele gespielt</span><b>${started}<small> / ${GAMES.length}</small></b></div>
+      <div class="sw-sum"><span class="sw-eyebrow">Spiele gespielt</span><b>${started}<small> / ${states.length}</small></b></div>
       <div class="sw-sum"><span class="sw-eyebrow">Sterne gesammelt</span><b>${stars}<small> / ${BE_STARS + RP_STARS}</small></b></div>
       <div class="sw-sum"><span class="sw-eyebrow">Listen angeführt</span><b>${firsts == null ? '–' : firsts}</b></div>
       <div class="sw-sum"><span class="sw-eyebrow">Gefällt dir</span><b>${liked.length}</b></div>
@@ -1092,8 +1121,9 @@ function profilePage(keepInput) {
   paintAccount();
   $('sw-pform').addEventListener('submit', (e) => {
     e.preventDefault();
-    if (profile.setName($('sw-pname').value)) { toast('Name gespeichert'); $('sw-pname').blur(); profilePage(); }
-    else toast('Gib einen Namen mit mindestens einem Zeichen ein.');
+    const err = trySetName($('sw-pname').value);
+    if (!err) { toast('Name gespeichert'); $('sw-pname').blur(); profilePage(); }
+    else toast(err);
   });
 }
 
@@ -1103,7 +1133,7 @@ let hit = 0;
 function search() {
   const s = q.value.trim().toLowerCase();
   if (!s) { results.hidden = true; return; }
-  const hits = GAMES.filter((g) => [g.title, g.genre, ...g.tags, g.tagline].join(' ').toLowerCase().includes(s));
+  const hits = shownGames().filter((g) => [g.title, g.genre, ...g.tags, g.tagline].join(' ').toLowerCase().includes(s));
   hit = 0;
   results.innerHTML = hits.length
     ? hits.map((g, i) => `<a href="#${g.id}"${i ? '' : ' class="sw-on"'}><img src="${g.images.frames[0]}" alt=""><span><strong>${esc(g.title)}</strong><small>${esc(g.genre)} · ${esc(hook(g))}</small></span></a>`).join('')
@@ -1142,6 +1172,11 @@ addEventListener('keydown', (e) => {
   if (e.key === '/') { e.preventDefault(); q.focus(); }
 });
 
+loadCachedCfg();
 updateMe();
 render();
+gate();
 bootSite();
+// the owner's directory of names: this browser's name (guest or account), when it is known
+account.on(() => { if (account.uid && account.status !== 'loading') directory.touch(); });
+profile.on(() => directory.touch());

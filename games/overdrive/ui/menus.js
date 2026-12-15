@@ -9,7 +9,8 @@ import { GFX_OPTIONS, GAME_OPTIONS, AUDIO_OPTIONS, GFX_PRESETS } from '../settin
 import { MODES } from '../game/race.js';
 import { GLYPH, DEVICE_NAMES } from '../input.js';
 import { esc, fmtNum, fmtShort, fmtTime, fmtCountdown, msUntilZurichMidnight, clamp } from '../util.js';
-import { newCode } from '../net.js';
+import { newCode, cleanCfg } from '../net.js';
+import { shownName } from '../../../shared/net.js';
 import { Track } from '../game/track.js';
 
 const ICON = { career: '🏁', daily: '📅', multi: '👥', quick: '⚡', garage: '🔧', shop: '🎁' };
@@ -472,10 +473,11 @@ const SCREENS = {
           <div class="ox-panel ox-det" style="width:calc(var(--u)*44)"><h2>Beitreten</h2><input class="ox-input" id="ox-code" maxlength="5" placeholder="CODE" autocomplete="off"><button class="ox-btn" data-act="join">Beitreten</button></div></div>`);
       }
       const peers = net.peers(), host = net.host, me = net.state;
-      const hp = net.hostPeer(), cfg = (host ? me.cfg : hp?.cfg) || {};
-      const t = trackById(cfg.trackId || TRACKS[0].id);
-      const rows = peers.map((p) => `<div class="ox-tr ${p.me ? 'me' : ''}"><span class="p">${p.role === 'host' ? '★' : '·'}</span><span>${esc(p.name)} · ${esc(carById(p.car)?.name || '')}</span><span>${p.role === 'host' ? 'Gastgeber' : p.ready ? '<span style="color:#3fd18b">bereit</span>' : 'wartet'}</span></div>`).join('');
-      const opts = host ? `${sel('Modus', 'nmode', modeName(cfg.mode || 'classic'))}${sel('Strecke', 'ntrack', `${t.name} · ${ENVS[t.env].name}`)}${t.type === 'circuit' ? sel('Runden', 'nlaps', cfg.laps || 2) : ''}${sel('Bots', 'nbots', cfg.bots ?? 3)}` : `<dl class="ox-kv"><dt>Modus</dt><dd>${esc(modeName(cfg.mode || 'classic'))}</dd><dt>Strecke</dt><dd>${esc(t.name)}</dd><dt>Runden</dt><dd>${cfg.laps || 2}</dd><dt>Bots</dt><dd>${cfg.bots ?? 3}</dd></dl>`;
+      // the host's settings arrive checked (net.js, cleanCfg): known track and mode, whole numbers
+      const hp = net.hostPeer(), cfg = cleanCfg(host ? me.cfg : hp?.cfg) || cleanCfg({});
+      const t = trackById(cfg.trackId) || TRACKS[0];
+      const rows = peers.map((p) => `<div class="ox-tr ${p.me ? 'me' : ''}"><span class="p">${p.host ? '★' : '·'}</span><span>${esc(shownName(p.name, 'Fahrer'))} · ${esc(carById(p.car)?.name || '')}</span><span>${p.host ? 'Gastgeber' : p.ready ? '<span style="color:#3fd18b">bereit</span>' : 'wartet'}</span></div>`).join('');
+      const opts = host ? `${sel('Modus', 'nmode', modeName(cfg.mode))}${sel('Strecke', 'ntrack', `${t.name} · ${ENVS[t.env].name}`)}${t.type === 'circuit' ? sel('Runden', 'nlaps', cfg.laps) : ''}${sel('Bots', 'nbots', cfg.bots)}` : `<dl class="ox-kv"><dt>Modus</dt><dd>${esc(modeName(cfg.mode))}</dd><dt>Strecke</dt><dd>${esc(t.name)}</dd><dt>Runden</dt><dd>${esc(String(cfg.laps))}</dd><dt>Bots</dt><dd>${esc(String(cfg.bots))}</dd></dl>`;
       const myCar = carById(me.car);
       return page(ui, `Raum ${esc(net.code)}`, 'Teile den Code. Alle brauchen Zugang zu dieser Seite.', `<div class="ox-split"><div class="ox-panel ox-det"><h2>Fahrer (${peers.length})</h2><div class="ox-col">${rows}</div>
         <div class="ox-sel" style="margin-top:auto"><button data-act="ncar" data-arg="-1">◀</button><span>${cls(myCar.cls)} ${esc(myCar.name)}</span><button data-act="ncar" data-arg="1">▶</button></div></div>
@@ -493,7 +495,7 @@ const SCREENS = {
     tick(ui) {
       const n = ui.app.net; if (!n.lobby || n.host) return;
       const hp = n.hostPeer();
-      if (hp?.phase === 'race' && hp.cfg?.seq && hp.cfg.seq !== ui.lastSeq) { ui.lastSeq = hp.cfg.seq; ui.app.startOnline(hp.cfg); }
+      if (hp?.phase === 'race' && hp.cfg?.seq && hp.cfg.seq !== ui.lastSeq) { ui.lastSeq = hp.cfg.seq; ui.app.startOnline(cleanCfg(hp.cfg)); }
     },
   },
 

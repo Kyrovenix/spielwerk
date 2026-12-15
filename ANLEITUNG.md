@@ -123,7 +123,9 @@ Damit der Link in der Bestätigungs-Mail zurück zu Spielwerk führt:
 
 ## Schritt 7: Dich als Besitzer eintragen (für die Admin-Seite)
 
-Als Besitzer kannst du auf der Seite unter **Admin** Titel, Texte, Badges und eine Ankündigung ändern.
+Als Besitzer kannst du auf der Seite unter **Admin** Spielwerk pausieren (mit Countdown und Stundenplan),
+Spiele ein- und ausschalten, die Namen der Spieler sehen, Namen sperren, Spieler sperren und wieder
+freigeben sowie Titel, Texte, Badges und eine Ankündigung ändern (siehe «Die Admin-Seite» unten).
 
 1. Öffne deine Spielwerk-Seite > **Profil** > **Konto erstellen**. Bestätige danach deine E-Mail
    (Link in der Mail, eventuell im Spam-Ordner).
@@ -135,7 +137,10 @@ Als Besitzer kannst du auf der Seite unter **Admin** Titel, Texte, Badges und ei
    - Dokument-ID: deine Konto-ID einfügen
    - Ein Feld anlegen: Name `name`, Typ `string`, Wert z. B. dein Vorname
    - **Speichern**
-4. Spielwerk neu laden: Oben im Menü erscheint **Admin**.
+4. Spielwerk neu laden: Oben im Menü erscheint **Admin**. Dafür muss deine E-Mail-Adresse bestätigt sein.
+5. Damit Sperren auch in Online-Räumen gelten: Firebase-Konsole › **Realtime Database** › Reiter **Daten** ›
+   beim obersten Eintrag auf **+** › Schlüssel `admins` › darunter nochmals **+** › Schlüssel = deine
+   Konto-ID, Wert `true`, Typ *boolean* › **Hinzufügen**. Ob alles stimmt, zeigt Admin › Wartung.
 
 ## Schritt 8: Ausprobieren
 
@@ -149,11 +154,41 @@ Als Besitzer kannst du auf der Seite unter **Admin** Titel, Texte, Badges und ei
 
 ---
 
+## Die Admin-Seite
+
+Nur du siehst sie (Konto mit bestätigter E-Mail und Eintrag in `admins`, Schritt 7). Alle Änderungen gelten
+sofort für alle, die Spielwerk offen haben; niemand muss neu laden.
+
+- **Seite & Pause:** «Jetzt pausieren» zeigt allen ausser dir die Seite «Spielwerk macht Pause». Optional mit
+  **Ende**: Dann läuft ein Countdown, und bei null ist Spielwerk von selbst wieder offen. Optional mit
+  **Beginn** für eine Pause später (Besucher sehen 30 Minuten vorher einen Hinweis mit Countdown). Der
+  **Stundenplan** pausiert jede Woche zu festen Zeiten (Schweizer Zeit), z. B. Montag bis Freitag 08:00–12:00;
+  «bis» früher als «von» geht über Mitternacht. Schalter und Stundenplan sind beide freiwillig: Ist beides aus,
+  ist Spielwerk immer offen; ist die Pause ohne Ende an, bleibt sie, bis du sie ausschaltest. Überschrift und
+  Text der Pausenseite kannst du ändern, «Vorschau» zeigt sie dir. Du selbst siehst während einer Pause die
+  normale Seite mit einem gelben Hinweis. Auf der Pausenseite gibt es unten «Besitzer? Anmelden», falls du
+  gerade abgemeldet bist.
+- **Spiele:** pro Spiel «An», «Pause» (sichtbar, aber nicht spielbar) oder «Aus» (für Besucher nicht da).
+  Wer das Spiel gerade spielt, wird hinausgeführt; Spielstände und Bestenlisten bleiben erhalten und sind
+  wieder da, sobald du es einschaltest. Du selbst kannst jedes Spiel weiter öffnen. Darunter Titel, Texte und
+  Badges je Spiel.
+- **Spieler:** alle mit einem Namen, Gäste (ohne Konto) und Konten, mit «zuletzt gesehen». Pro Person:
+  **Name sperren** (sie muss sofort einen neuen Namen wählen; den gesperrten Namen kann niemand mehr nehmen,
+  in Bestenlisten steht bis dahin «Spieler»), **Timeout** (15 Minuten bis 30 Tage, mit Countdown für die
+  Person), **Bannen** (bis du entsperrst), **Entsperren**, **Daten löschen** (siehe «Daten und Datenschutz»).
+  Ein Gast ist an seinen Browser gebunden: Löscht er die Browserdaten, kommt er als neuer Gast zurück.
+- **Gesperrte Namen:** die Liste aller gesperrten Namen, hinzufügen und freigeben.
+- **Wartung:** zeigt, ob die Regeln aktiv sind, übernimmt die alte Bestenliste und räumt alte Online-Räume auf.
+
 ## Später etwas ändern
 
 Änderst du Dateien im Ordner (z. B. mit Claude), zeigt GitHub Desktop die Änderungen an. Unten
 links bei **Summary** kurz beschreiben, was du geändert hast, dann **Commit to main** und oben
 **Push origin**. Nach ein bis zwei Minuten ist die Seite aktuell (eventuell im Browser neu laden).
+
+Haben sich die Dateien im Ordner `firebase/` geändert, gehören die neuen Regeln danach auch in die
+Firebase-Konsole (Schritt 3a und 3b, einfach den Text ersetzen und veröffentlichen). Reihenfolge, Prüfung und
+Rückfall stehen in [docs/betrieb.md](docs/betrieb.md).
 
 ## Was der Gratis-Plan kann und was passiert, wenn er voll ist
 
@@ -182,21 +217,36 @@ Firebase-Projekte im Gratis-Plan schlafen nicht ein: Auch nach Wochen ohne Besuc
 | Online: „Die Online-Verbindung kam nicht zustande“ | Gibt es die Realtime Database (Schritt 3b) und steht `databaseURL` in `firebase-config.js`? Sonst VPN oder Schulnetz ausschalten. |
 | Bestenliste bleibt leer, obwohl angemeldet | E-Mail bestätigt? Sind die Regeln aus Schritt 3a veröffentlicht? |
 | Die Bestätigungs-Mail kommt nicht | Im Spam-Ordner nachsehen (Absender `noreply@…firebaseapp.com`), dann unter Profil „Mail nochmals senden“. |
-| Kein „Admin“ im Menü | Schritt 7: Konto-ID genau so als Dokument-ID in `admins` eingetragen? Dann die Seite neu laden. |
+| Kein „Admin“ im Menü | Schritt 7: Konto-ID genau so als Dokument-ID in `admins` eingetragen? E-Mail bestätigt? Dann die Seite neu laden. |
+| Admin: „Nicht gespeichert: Die neuen Regeln sind … noch nicht veröffentlicht“ | Regeln aus `firebase/` in der Konsole veröffentlichen (Schritt 3a und 3b). Admin › Wartung zeigt den Stand. |
+| Admin › Wartung: „Sperren gelten … noch nicht in Online-Räumen“ | Schritt 7, Punkt 5 (`admins` in der Realtime Database). |
 
 ## Daten und Datenschutz
 
 Spielwerk speichert bei Firebase (Google). Die Datenbanken liegen in Zürich und Belgien; die Konten
 selbst (E-Mail-Adresse und Passwort) verwaltet Firebase Authentication in Rechenzentren von Google.
 
-- **Für alle sichtbar:** Spielername, Bestwerte, Likes, geteilte Strecken (Sammlung `lb`)
-- **Nur für die Person selbst:** Vor- und Nachname, E-Mail-Adresse (`users`), Spielstände (`saves`)
-- **Online-Räume:** nur, solange ein Spiel läuft; danach wird der Eintrag gelöscht
+- **Für alle sichtbar:** Spielername und Bestwerte unter einer zufälligen Spieler-ID (`board`), geteilte
+  Strecken (`tracks`), die Anzahl Daumen je Spiel (`stats/likes`)
+- **Nur für die Person selbst:** Vor- und Nachname (`users`), Spielstände (`saves`), die eigenen Daumen
+  (`votes`), welche Spieler-ID zu ihrem Konto gehört (`pids`). Die E-Mail-Adresse steht nur in Authentication.
+- **Nur für die Person selbst und dich als Besitzer:** Spielername, Gast oder Konto, zuletzt gesehen
+  (`players`), eine Sperre oder ein gesperrter Name (`mod`)
+- **Online-Räume:** nur, solange ein Spiel läuft (höchstens sechs Stunden); nur wer im Raum ist, sieht ihn
 
 Weil Namen und E-Mail-Adressen gespeichert werden, ist ein kurzer Datenschutzhinweis auf der Seite
-sinnvoll, sobald nicht nur Freunde mitspielen. Möchte jemand sein Konto löschen, geht das in der
-Firebase-Konsole: **Authentication** > **Benutzer** > Konto auswählen > **Konto löschen**, dann in
-**Firestore Database** die Dokumente mit der Konto-ID in `lb`, `users` und `saves` löschen.
+sinnvoll, sobald nicht nur Freunde mitspielen.
+
+**Konto löschen** (auf Wunsch einer Person, nur durch dich):
+1. Spielwerk › Admin › Spieler › Person suchen › **Daten löschen**. Spielwerk sperrt die Person zuerst
+   (damit ihr Konto währenddessen nichts Neues schreibt) und entfernt dann Bestenliste, Geister, geteilte
+   Strecken, Daumen (die Summen gehen entsprechend zurück), alte Bestenlisten-Einträge, alle Spielstände
+   samt Teilen, Profil, Verzeichnis und die Zuordnung der Spieler-ID. Bricht etwas ab, einfach nochmals
+   wählen: Es geht dort weiter.
+2. Firebase-Konsole › **Authentication** › **Benutzer** › Konto auswählen › **Konto löschen**.
+3. Zurück in Admin › Spieler: den Eintrag mit «Gebannt» entsperren (er gehört zu keinem Konto mehr).
+
+Bei einem Gast genügt Schritt 1. Online-Räume verfallen von selbst.
 
 ---
 
@@ -205,15 +255,20 @@ Firebase-Konsole: **Authentication** > **Benutzer** > Konto auswählen > **Konto
 | Datei | Aufgabe |
 |---|---|
 | `firebase-config.js` | Verbindung zum eigenen Firebase-Projekt |
-| `shared/backend.js` | Konten (E-Mail und Passwort, unsichtbare Gast-Anmeldung), Datenbank, Online-Räume |
-| `shared/cloudsave.js` | Spielstände aus dem Browser (localStorage) mit dem Konto abgleichen |
-| `shared/net.js` | Bestenlisten aller Spiele |
-| `portal/account.js` | Konto-Bereich im Profil, Namensabfrage beim ersten Besuch, Frage bei unterschiedlichen Spielständen |
+| `shared/backend.js` | Konten (E-Mail und Passwort, unsichtbare Gast-Anmeldung), Datenbank, Online-Räume mit Plätzen, Sperren, Verzeichnis der Namen, Werkzeuge des Besitzers |
+| `shared/cloudsave.js` | Spielstände aus dem Browser (localStorage) mit dem Konto abgleichen, nur Spielwerk-Einträge (`shared/savekeys.js`) |
+| `shared/net.js` | Bestenlisten aller Spiele, geprüft beim Lesen; gesperrte Namen |
+| `portal/account.js` | Konto-Bereich im Profil, Namensabfrage, neuer Name bei gesperrtem Namen, Gast-Spielstände übernehmen |
+| `portal/admin.js`, `portal/site.js`, `portal/pause.js` | Admin-Seite, Einstellungen der Seite, Pausenseite mit Countdown und Stundenplan |
 | `firebase/firestore.rules`, `firebase/database.rules.json` | Sicherheitsregeln (in Schritt 3 in die Konsole kopiert) |
+| `docs/sicherheit.md`, `docs/betrieb.md` | Umsetzung des Sicherheitsberichts, Soll-Einstellungen, Veröffentlichen und Rückfall |
 
-Daten in Firestore: `lb/<konto>` (Bestenliste), `users/<konto>` (Name), `saves/<konto>/keys/<eintrag>`
-(Spielstände), `site/config` (Texte der Admin-Seite), `admins/<konto>` (Besitzer).
-Realtime Database: `rooms/<raum>/<tab>` (Online-Räume).
+Daten in Firestore: `board/<spieler-id>` (Bestenliste, mit `ghosts`), `tracks/<strecke>`, `stats/likes`,
+`votes/<konto>`, `pids/<konto>` und `owners/<spieler-id>` (Zuordnung), `players/<konto>` (Verzeichnis),
+`mod/<konto>` (Sperren), `users/<konto>` (Name), `saves/<konto>/keys/<eintrag>` (Spielstände),
+`site/config` (Einstellungen der Admin-Seite), `admins/<konto>` (Besitzer), `lb/<konto>` (alte Bestenliste).
+Realtime Database: `rooms/<raum>/{meta,seat,peers}` (Online-Räume), `lobby/wb` und `lobbyown`
+(Gegnersuche), `bans` (Sperren), `admins` (Besitzer).
 
 **Lokal testen ohne echtes Firebase-Projekt:** Mit den Firebase-Emulatoren (Node.js und Java nötig):
 
@@ -225,4 +280,7 @@ Dann den Ordner mit einem beliebigen lokalen Webserver ausliefern und die Seite 
 z. B. `http://localhost:5173/?emu`. Bestätigungs-Mails verschickt der Emulator nicht; die Links stehen
 in seiner Ausgabe.
 
-**Tests der Spiele** (Node 18 oder neuer): `node tests/<spiel>.test.mjs`
+**Tests** (Node 22 oder neuer): `npm run test:all` führt alle Tests der Spiele und der Seite aus
+(`node tests/<datei>.test.mjs` einzeln). Die Sicherheitsregeln prüft `tests/rules` gegen die Emulatoren:
+`cd tests/rules`, `npm install`, `npm test` (startet die Emulatoren selbst, nur mit Demo-Projekt und
+künstlichen Konten; ohne Emulatoren bricht der Test sofort ab).

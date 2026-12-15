@@ -133,9 +133,13 @@ pro Sekunde mit rund 200 Zeichen, zusammen etwa 20 MB pro Stunde, die Firebase a
 je das Doppelte. Private Räume mit
 Code, Gegnersuche über einen gemeinsamen Warteraum, Ping-Anzeige, Meldungen bei Verbindungsabbruch, 20 Sekunden
 Wartezeit auf eine Rückkehr. Voraussetzung: keine. Jeder Browser wird von Spielwerk unsichtbar als Gast
-(anonym) bei Firebase angemeldet; ein Konto braucht es nur für die Bestenliste. Jede Präsenz ist ein Eintrag
-`rooms/<raum>/<tab>` mit der Präsenz als JSON-Text (höchstens 8000 Zeichen); die Regeln in
-`firebase/database.rules.json` erlauben jedem Browser nur seinen eigenen Eintrag. Fehlt Online, nennt das Spiel
+(anonym) bei Firebase angemeldet; ein Konto braucht es nur für die Bestenliste. Ein privater Raum
+`rooms/wb-<code>` hat zwei Plätze: Wer ihn erstellt, sitzt auf Platz 0 und ist Gastgeber (das bestimmt der
+Raum, nicht die Präsenz), der Gast nimmt Platz 1. Nur wer einen Platz hat, liest und schreibt im Raum; die
+Präsenz liegt unter `rooms/<raum>/peers/<platz>` als JSON-Text (höchstens 8000 Zeichen), ohne Konto-ID. Die
+Gegnersuche trifft sich in `lobby/wb` (Einträge höchstens 1500 Zeichen). Der Gast rechnet das Match aus dem
+Tastenprotokoll selbst mit und übernimmt das Ergebnis des Gastgebers nur, wenn es mit seiner eigenen Rechnung
+übereinstimmt; abgebrochene Online-Matches werden für niemanden gewertet. Fehlt Online, nennt das Spiel
 den Grund (`RoomNet.reason`): `access` (weder `room` noch `user`: die Gast-Anmeldung ging nicht), `conn`
 (`user` vorhanden, `room` nicht: Verbindung, z. B. VPN oder Schulnetz) oder `host` (für diese Kopie von
 Spielwerk sind keine Online-Dienste eingerichtet). Lehnt der Raum die Präsenz ab, meldet die Lobby das einmal

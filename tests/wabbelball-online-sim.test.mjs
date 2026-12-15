@@ -60,9 +60,10 @@ function makeHub(prof, total) {
     async use(what) {
       if (what === 'user') return { isOwner: async () => false };
       return {
-        async join(room) {
+        // like shared/backend.js: whoever creates the room is its host (the room says so, not the presence)
+        async join(room, { create = false } = {}) {
           const peer = `p${++n}abcdefgh`;
-          const me = { peer, who: null, view: new Map([[peer, null]]), cbs: new Set(), room, timer: null, last: null };
+          const me = { peer, who: null, view: new Map([[peer, null]]), cbs: new Set(), room, timer: null, last: null, host: !!create };
           for (const o of members.values()) if (o.room === room) { me.view.set(o.peer, o.latest ?? null); o.view.set(peer, null); }
           members.set(peer, me);
           const notify = (m) => { if (m.timer != null) return; m.timer = setTimeout(() => { m.timer = null; for (const cb of [...m.cbs]) cb(); }, 0); };
@@ -87,7 +88,7 @@ function makeHub(prof, total) {
                 at(td, deliver);
               }
             },
-            peers() { return [...me.view].map(([p, pr]) => ({ peer: p, presence: pr, sameTab: p === peer })); },
+            peers() { return [...me.view].map(([p, pr]) => ({ peer: p, presence: pr, sameTab: p === peer, host: !!members.get(p)?.host })); },
             onPeers(cb) { me.cbs.add(cb); return () => me.cbs.delete(cb); },
             async leave() { members.delete(peer); for (const o of members.values()) { o.view.delete(peer); notify(o); } },
           };

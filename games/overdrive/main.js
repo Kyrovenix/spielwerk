@@ -16,7 +16,7 @@ import { carById, perf, CARS } from './data/cars.js';
 import { trackById, ENVS } from './data/tracks.js';
 import { starsFor } from './data/career.js';
 import { Track } from './game/track.js';
-import { lb, profile, cleanName } from '../../shared/net.js';
+import { lb, profile, cleanName, shownName } from '../../shared/net.js';
 import { clamp, dayId, esc } from './util.js';
 
 const PCOL = ['#ff3b1f', '#3fb6ff', '#3fd18b', '#ffd23a'];
@@ -243,7 +243,7 @@ export function mount(root, ctx = {}) {
   function startOnline(cfg) {
     const peers = net.peers();
     const me = net.myPeer();
-    const humans = peers.sort((a, b) => (a.peer < b.peer ? -1 : 1)).map((p) => ({ name: cleanName(p.name) || 'Fahrer', carId: carById(p.car) ? p.car : 'kz-raijin', paint: expandPaint(p.paint), own: p.me ? save.own(p.car) || undefined : { stars: carById(p.car)?.stars || 3, up: { top: 8, acc: 8, han: 8, nit: 8 } }, remote: !p.me, peer: p.peer, device: 'kb' }));
+    const humans = peers.sort((a, b) => (a.peer < b.peer ? -1 : 1)).map((p) => ({ name: shownName(p.name, 'Fahrer'), carId: carById(p.car) ? p.car : 'kz-raijin', paint: expandPaint(p.paint), own: p.me ? save.own(p.car) || undefined : { stars: carById(p.car)?.stars || 3, up: { top: 8, acc: 8, han: 8, nit: 8 } }, remote: !p.me, peer: p.peer, device: 'kb' }));
     meta = { kind: 'online', carId: humans.find((h) => !h.remote)?.carId, cfgUsed: null };
     const c = { trackId: cfg.trackId, mode: cfg.mode, laps: cfg.laps, bots: net.host ? cfg.bots : 0, difficulty: 'normal', humans, online: true, seed: cfg.seed, remoteBots: net.host ? 0 : cfg.bots };
     meta.cfgUsed = c;

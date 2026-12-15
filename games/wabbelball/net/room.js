@@ -12,7 +12,12 @@
 //                 4 times per second.
 //   both:   ping and pong to measure the round trip
 // The host runs the authority (net/authority.js), the guest predicts (net/client.js).
-// Private rooms are named "wb-<code>", the search for an opponent meets in "wb-lobby".
+// Private rooms are named "wb-<code>" and have two seats: the host is whoever created the room
+// (seat 0, decided by the room itself, never by what a player says), the guest takes seat 1.
+// The search for an opponent meets in the site's public lobby (room.lobby('wb')).
+// Everything the other player sends is checked (net/protocol.js); the guest also checks the
+// host's final result against its own copy of the match before it counts (the match is
+// deterministic, both sides compute it from the same keys).
 import { PROTOCOL, newCode, validCode, cleanInputs, cleanPlayer, cleanGame, cleanSummary } from './protocol.js';
 import { Authority } from './authority.js';
 import { PredictClient } from './client.js';
@@ -113,11 +118,25 @@ export class RoomNet {
     if (!(await this.init())) { this.fail(this.offInfo().title); return; }
     await this.leave(true);
     this.error = ''; this.sendErr = false;
-    this.code = code; this.role = role; this.auto = auto;
-    try {
-      this.lobby = await this.room.join(`wb-${code.toLowerCase()}`);
-    } catch { this.fail(T.online.errors.transport); return; }
+    this.role = role; this.auto = auto;
+    // the host makes the room (a new code if this one is taken), the guest takes the free seat
+    for (let i = 0; ; i++) {
+      this.code = code;
+      try {
+        this.lobby = await this.room.join(`wb-${code.toLowerCase()}`, { create: role === 'host', seats: 2, player: this.me().name });
+        break;
+      } catch (e) {
+        if (role === 'host' && e?.code === 'exists' && i < 4 && !auto) { code = newCode(); continue; }
+        // found by the search: the other player opens the room a moment later
+        if (role === 'guest' && auto && e?.code === 'missing' && i < 12) { await new Promise((r) => setTimeout(r, 400)); if (this.view !== 'search' && this.view !== 'hub') return; continue; }
+        this.code = ''; this.role = '';
+        const E = T.online.errors;
+        this.fail(e?.code === 'full' ? E.roomFull : e?.code === 'missing' ? E.roomMissing : e?.code === 'banned' ? E.banned : E.transport);
+        return;
+      }
+    }
     this.unsub = this.lobby.onPeers?.(() => this.onPeers());
+    this.unGone = this.lobby.onGone?.(() => { if (this.view !== 'hub') { this.fail(T.online.errors.kicked); this.leave(); } });
     this.st = { v: V, p: PROTOCOL, pid: this.pid, role, ...this.me(), ready: role === 'host' || auto, phase: 'lobby', t0: Date.now(), mode: this.app.data.last.online.mode };
     this.view = 'room';
     await this.push(true);
@@ -126,9 +145,9 @@ export class RoomNet {
 
   async leave(quiet = false) {
     clearTimeout(this.searchT);
-    try { this.unsub?.(); } catch { /* gone */ }
+    try { this.unsub?.(); this.unGone?.(); } catch { /* gone */ }
     try { await this.lobby?.leave?.(); } catch { /* gone */ }
-    this.unsub = null; this.lobby = null; this.code = ''; this.role = ''; this.auth = null; this.client = null; this.game = null;
+    this.unsub = null; this.unGone = null; this.lobby = null; this.code = ''; this.role = ''; this.auth = null; this.client = null; this.game = null;
     this.view = 'hub';
     if (!quiet) this.changed();
   }
@@ -169,18 +188,19 @@ export class RoomNet {
     }
   }
 
-  // the peers of the room with a valid Wabbelball presence, earliest first
+  // the peers of the room with a valid Wabbelball presence, earliest first. `host` comes from the
+  // room (seat 0), not from the presence.
   peers() {
     if (!this.lobby) return [];
     let list = [];
     try { list = this.lobby.peers(); } catch { return []; }
-    return list.filter((x) => x.presence && x.presence.v === V).map((x) => ({ peer: x.peer, me: !!x.sameTab, pr: x.presence }))
-      .sort((a, b) => (a.pr.t0 || 0) - (b.pr.t0 || 0) || String(a.peer).localeCompare(String(b.peer)));
+    return list.filter((x) => x.presence && typeof x.presence === 'object' && x.presence.v === V).map((x) => ({ peer: x.peer, me: !!x.sameTab, host: !!x.host, pr: x.presence }))
+      .sort((a, b) => (+a.pr.t0 || 0) - (+b.pr.t0 || 0) || String(a.peer).localeCompare(String(b.peer)));
   }
-  host() { return this.peers().find((x) => x.pr.role === 'host' && !x.me) || null; }
+  host() { return this.peers().find((x) => x.host && !x.me) || null; }
   others() { return this.peers().filter((x) => !x.me); }
   opponent() {
-    if (this.role === 'host') return this.others().find((x) => x.pr.role === 'guest') || null;
+    if (this.role === 'host') return this.others().find((x) => !x.host) || null;
     return this.host();
   }
 
@@ -190,8 +210,6 @@ export class RoomNet {
     // version check and full room
     for (const x of ps) if (!x.me && x.pr.p !== PROTOCOL) { this.fail(T.online.errors.version); this.leave(); return; }
     if (this.role === 'guest' && this.view === 'room') {
-      const guests = ps.filter((x) => x.pr.role === 'guest');
-      if (guests.length > 1 && !guests[0].me) { this.fail(T.online.errors.roomFull); this.leave(); return; }
       const h = this.host();
       if (h && h.pr.phase === 'play' && h.pr.game && !this.game) this.startGuest(h.pr.game);
     }
@@ -210,7 +228,7 @@ export class RoomNet {
     if (!(await this.init())) { this.fail(this.offInfo().title); return; }
     await this.leave(true);
     this.error = ''; this.sendErr = false;
-    try { this.lobby = await this.room.join('wb-lobby'); } catch { this.fail(T.online.errors.transport); return; }
+    try { this.lobby = await this.room.lobby('wb', { player: this.me().name }); } catch (e) { this.fail(e?.code === 'banned' ? T.online.errors.banned : T.online.errors.transport); return; }
     this.unsub = this.lobby.onPeers?.(() => this.onPeers());
     this.view = 'search';
     this.st = { v: V, p: PROTOCOL, pid: this.pid, seek: 1, t0: Date.now(), ...this.me(), mode: this.app.data.last.online.mode };
@@ -292,7 +310,7 @@ export class RoomNet {
   }
 
   resetPlay() {
-    this.play = {};
+    this.play = {}; this.finPending = null; this.finAt = 0;
     this.guestOn = false; this.guestBase = 0; this.lastNeed = 0;
     this.lastOppPr = null; this.gotK = null; this.sentHost = -1; this.sentLate = 0; this.sentGame = true;
     this.pongDue = false;
@@ -366,10 +384,18 @@ export class RoomNet {
           if (pr.g === this.game.id) c.receiveLog(pr, now);
           this.measure(pr.pong, now);
           if (Array.isArray(pr.hping) && pr.hping.length === 2 && pr.hping[0] !== this.st.hpong?.[0]) { this.st.hpong = pr.hping; this.pongDue = true; }
-          if (pr.fin && !this.finished) {
+          if (pr.fin && !this.finished && !this.finPending) this.finPending = pr.fin;
+        }
+        // The guest computes the match from the host's keys itself: the host's result counts only
+        // when the own copy reached the same end. After three seconds without that it is not counted.
+        if (this.finPending && !this.finished) {
+          const sum = cleanSummary(this.finPending.sum);
+          const own = c.base?.over ? c.base.s : null;
+          const same = !!own && !!sum && own.winner === sum.winner && String(own.score) === String(sum.score);
+          if (!sum) this.finPending = null;
+          else if (same || now - (this.finAt ||= now) > 3000) {
             this.finished = true;
-            const sum = cleanSummary(pr.fin.sum);
-            if (sum) this.app.finishOnline({ sum, winner: sum.winner, replay: null });
+            this.app.finishOnline({ sum, winner: sum.winner, replay: null, unverified: !same });
           }
         }
         if (now - (this.pingAt || 0) > 500) { this.pingAt = now; this.st.ping = [++this.pingN, Math.round(now)]; this.pongDue = true; }
@@ -424,9 +450,11 @@ export class RoomNet {
   // what the lobby screen shows
   lobbyInfo() {
     const ps = this.peers(), mine = ps.find((x) => x.me), opp = this.opponent();
-    const row = (x, me) => x && { ...cleanPlayer(x.pr), role: x.pr.role, ready: !!x.pr.ready, me };
+    const row = (x, me) => x && { ...cleanPlayer(x.pr), role: me ? this.role : x.host ? 'host' : 'guest', ready: !!x.pr.ready, me };
     const players = [row(mine, true), row(opp, false)].filter(Boolean);
-    return { players, canStart: this.role === 'host' && !!opp && !!opp.pr.ready && opp.pr.phase === 'lobby', mode: (this.role === 'host' ? this.st.mode : this.host()?.pr.mode) || 'standard' };
+    const modes = ['quick', 'standard', 'rally', 'bo3', 'bo5', 'custom'];
+    const mode = this.role === 'host' ? this.st.mode : this.host()?.pr.mode;
+    return { players, canStart: this.role === 'host' && !!opp && !!opp.pr.ready && opp.pr.phase === 'lobby', mode: modes.includes(mode) ? mode : 'standard' };
   }
 
   // ping and connection quality for the display

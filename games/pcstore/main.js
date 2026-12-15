@@ -51,8 +51,13 @@ export function mount(root, ctx = {}) {
     focusGame();
     if (!started) { started = true; ctx.onStart?.(); }
   });
-  // the game's "Zur Spielebibliothek" button: the frame may run on another origin, so it asks by message
-  const onMsg = (e) => { if (e.source === frame.contentWindow && e.data?.spielwerk === 'library') location.hash = ''; };
+  // the game's "Zur Spielebibliothek" button asks by message: only this frame, only from this
+  // address, only exactly this message
+  const onMsg = (e) => {
+    const d = e.data;
+    if (e.source !== frame.contentWindow || e.origin !== location.origin) return;
+    if (d && typeof d === 'object' && !Array.isArray(d) && d.spielwerk === 'library' && Object.keys(d).length === 1) location.hash = '';
+  };
   window.addEventListener('message', onMsg);
   // the game saves on its own (every finished job, every new day); pass the progress on now and then
   const timer = setInterval(submit, 20000);
@@ -62,9 +67,9 @@ export function mount(root, ctx = {}) {
     unmount() {
       clearInterval(timer);
       window.removeEventListener('message', onMsg);
-      // ask the game to save one last time before its page goes away (Game is a global const of
-      // the game's scripts, not a property of its window, so it is reached through that window's eval)
-      try { frame.contentWindow?.eval?.('typeof Game !== "undefined" && Game.s && Game.autosave()'); } catch { /* not reachable */ }
+      // ask the game to save one last time before its page goes away, through the one function the
+      // game's page offers for that (games/pcstore/boot.js)
+      try { const save = frame.contentWindow?.spielwerkAutosave; if (typeof save === 'function') save(); } catch { /* not reachable */ }
       submit();
       try { frame.contentWindow?.removeEventListener('pointerdown', onDown, true); } catch { /* gone */ }
       frame.src = 'about:blank';

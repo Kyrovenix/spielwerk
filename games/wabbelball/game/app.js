@@ -501,25 +501,25 @@ export class App {
     this.netShown = '';
   }
 
-  // the end as decided by the authority
-  finishOnline({ sum, winner, replay }) {
+  // the end as decided by the authority; a result the guest could not confirm with its own copy of
+  // the match is not counted (no experience, no win)
+  finishOnline({ sum, winner, replay, unverified = false }) {
     if (this.state !== 'online') return;
     const ses = this.ses;
+    if (unverified) {
+      this.toast(T.online.errors.unverified, { ms: 6000 });
+      this.later(() => { if (this.ses === ses) this.toMenu(); }, 2600);
+      return;
+    }
     this.later(() => { if (this.ses === ses) this.recordResult({ sum, winner, replay, ses }); }, 2600);
   }
 
-  // the other player left for good
+  // the other player left for good: an abandoned online match is a friendly game, it counts for
+  // nobody (no win, no experience), so leaving can not be used to hand out wins
   abandonOnline(text) {
     if (this.state !== 'online' || !this.ses) return;
-    const ses = this.ses, m = ses.m;
-    this.toast(text, { ms: 6000 });
-    const st = this.setup;
-    if (m.s.rally > 0) {
-      // counts as a win for the player who stayed
-      const sum = ses.stats.summary(m);
-      sum.winner = st.me;
-      this.recordResult({ sum, winner: st.me, replay: null, ses, abandoned: true });
-    } else this.toMenu();
+    this.toast(`${text} ${T.online.abandonedNote}`, { ms: 6000 });
+    this.toMenu();
   }
 
   // connection message in the HUD ('' hides it)

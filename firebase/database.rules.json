@@ -2,17 +2,81 @@
   "rules": {
     ".read": false,
     ".write": false,
+
+    "admins": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid"
+      }
+    },
+
+    "bans": {
+      ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && root.child('admins').child(auth.uid).val() === true",
+        ".validate": "newData.isNumber()"
+      }
+    },
+
     "rooms": {
+      ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      ".indexOn": ["meta/x"],
       "$room": {
-        ".read": "auth != null && $room.matches(/^[a-z0-9-]{1,40}$/)",
+        ".write": "auth != null && $room.matches(/^(wb|ox)-[a-z0-9]{4,8}$/) && ((newData.exists() && newData.child('seat/0').val() === auth.uid && (!data.exists() || !data.child('meta/x').exists() || data.child('meta/x').val() < now) && (!root.child('bans').child(auth.uid).exists() || root.child('bans').child(auth.uid).val() < now)) || (!newData.exists() && (data.child('seat/0').val() === auth.uid || !data.child('meta/x').exists() || data.child('meta/x').val() < now || root.child('admins').child(auth.uid).val() === true)))",
+        ".validate": "newData.hasChildren(['meta', 'seat'])",
+
+        "meta": {
+          ".read": "auth != null",
+          ".validate": "newData.hasChildren(['s', 'x'])",
+          "s": {
+            ".validate": "newData.isString() && newData.val().matches(/^1(2(3(4(5(6(7)?)?)?)?)?)?$/) && (!data.exists() || newData.val() === data.val())"
+          },
+          "x": {
+            ".write": "auth != null && data.exists() && root.child('rooms').child($room).child('seat/0').val() === auth.uid",
+            ".validate": "newData.isNumber() && newData.val() > now && newData.val() <= now + 21600000"
+          },
+          "$other": { ".validate": false }
+        },
+
+        "seat": {
+          "$i": {
+            ".write": "auth != null && $i.matches(/^[1-7]$/) && ((!data.exists() && newData.val() === auth.uid && root.child('rooms').child($room).child('meta/x').val() > now && root.child('rooms').child($room).child('meta/s').val().contains($i) && (!root.child('bans').child(auth.uid).exists() || root.child('bans').child(auth.uid).val() < now)) || (data.val() === auth.uid && (!newData.exists() || newData.val() === auth.uid)) || (!newData.exists() && root.child('rooms').child($room).child('seat/0').val() === auth.uid))",
+            ".validate": "newData.isString() && newData.val() === auth.uid"
+          }
+        },
+
+        "peers": {
+          ".read": "auth != null && (data.parent().child('seat/0').val() === auth.uid || data.parent().child('seat/1').val() === auth.uid || data.parent().child('seat/2').val() === auth.uid || data.parent().child('seat/3').val() === auth.uid || data.parent().child('seat/4').val() === auth.uid || data.parent().child('seat/5').val() === auth.uid || data.parent().child('seat/6').val() === auth.uid || data.parent().child('seat/7').val() === auth.uid)",
+          "$i": {
+            ".write": "auth != null && $i.matches(/^[0-7]$/) && (newData.parent().parent().child('seat').child($i).val() === auth.uid || (!newData.exists() && (data.parent().parent().child('seat').child($i).val() === auth.uid || root.child('rooms').child($room).child('seat/0').val() === auth.uid)))",
+            ".validate": "newData.hasChildren(['p'])",
+            "p": { ".validate": "newData.isString() && newData.val().length <= 8000" },
+            "t": { ".validate": "newData.isNumber()" },
+            "$other": { ".validate": false }
+          }
+        },
+
+        "$other": { ".validate": false }
+      }
+    },
+
+    "lobby": {
+      "$game": {
+        ".read": "auth != null && $game === 'wb'",
         "$peer": {
-          ".write": "auth != null && $room.matches(/^[a-z0-9-]{1,40}$/) && $peer.matches(/^p[a-z0-9]{8,24}$/) && (data.exists() ? data.child('u').val() === auth.uid : newData.child('u').val() === auth.uid)",
-          ".validate": "newData.hasChildren(['u', 'p'])",
-          "u": { ".validate": "newData.val() === auth.uid" },
-          "p": { ".validate": "newData.isString() && newData.val().length <= 8000" },
+          ".write": "auth != null && $game === 'wb' && $peer.matches(/^p[a-z0-9]{8,24}$/) && (data.exists() ? root.child('lobbyown').child($peer).val() === auth.uid : (newData.parent().parent().parent().child('lobbyown').child($peer).val() === auth.uid && (!root.child('bans').child(auth.uid).exists() || root.child('bans').child(auth.uid).val() < now)))",
+          ".validate": "newData.hasChildren(['p'])",
+          "p": { ".validate": "newData.isString() && newData.val().length <= 1500" },
           "t": { ".validate": "newData.isNumber()" },
           "$other": { ".validate": false }
         }
+      }
+    },
+
+    "lobbyown": {
+      "$peer": {
+        ".write": "auth != null && $peer.matches(/^p[a-z0-9]{8,24}$/) && (data.exists() ? data.val() === auth.uid : newData.val() === auth.uid)",
+        ".validate": "newData.isString() && newData.val() === auth.uid"
       }
     }
   }
