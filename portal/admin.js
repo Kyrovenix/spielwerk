@@ -53,16 +53,25 @@ async function getTools() {
 }
 
 // ---------- a small question box ----------
-function ask({ title, text, input, ok = 'OK', danger = false }) {
+// ready-made reasons for a timeout or a ban: a click puts one into the field, which stays editable
+const REASONS = ['Unangemessener Name', 'Beleidigung oder Belästigung', 'Spam', 'Schummeln oder Ausnutzen von Fehlern', 'Unfaires Verhalten im Online-Spiel', 'Verdächtige Aktivität', 'Verstoss gegen die Spielwerk-Regeln'];
+function ask({ title, text, input, ok = 'OK', danger = false, choices = null }) {
   return new Promise((res) => {
     const wrap = document.createElement('div');
     wrap.className = 'sw-modal';
     wrap.innerHTML = `<div class="sw-modal-box" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <h2 class="sw-display">${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}
       ${input ? `<label class="sw-field"><span>${esc(input)}</span><input id="sw-ask-in" maxlength="200"></label>` : ''}
+      ${input && choices ? `<div class="sw-chips" aria-label="Vorlagen">${choices.map((c) => `<button class="sw-chip" type="button" data-choice="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}
       <div class="sw-row"><button class="sw-btn2${danger ? ' sw-danger' : ''}" type="button" data-ok>${esc(ok)}</button><button class="sw-ghost sw-sm" type="button" data-no>Abbrechen</button></div></div>`;
     document.body.appendChild(wrap);
     const done = (v) => { wrap.remove(); res(v); };
+    wrap.querySelectorAll('[data-choice]').forEach((b) => b.addEventListener('click', () => {
+      const field = wrap.querySelector('#sw-ask-in');
+      field.value = b.dataset.choice;
+      wrap.querySelectorAll('[data-choice]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      field.focus();
+    }));
     wrap.querySelector('[data-ok]').addEventListener('click', () => done(input ? wrap.querySelector('#sw-ask-in').value.trim() : true));
     wrap.querySelector('[data-no]').addEventListener('click', () => done(null));
     wrap.addEventListener('keydown', (e) => { if (e.key === 'Escape') done(null); if (e.key === 'Enter' && e.target.id === 'sw-ask-in') done(e.target.value.trim()); });
@@ -164,7 +173,10 @@ function pageTab(body) {
   body.querySelectorAll('[data-sw]').forEach((b) => b.addEventListener('click', () => { read(); d[b.dataset.sw] = !d[b.dataset.sw]; pageTab(body); }));
   body.querySelectorAll('[data-plus]').forEach((b) => b.addEventListener('click', () => { read(); d.until = Math.max(Date.now(), d.from || 0) + +b.dataset.plus * 60e3; d.on = true; pageTab(body); }));
   body.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => { read(); d[b.dataset.clear] = null; pageTab(body); }));
-  body.querySelector('[data-addslot]').addEventListener('click', () => { read(); d.slots.push({ days: new Set([1, 2, 3, 4, 5]), start: 8 * 60, end: 12 * 60 }); d.plan = true; pageTab(body); });
+  body.querySelector('[data-addslot]').addEventListener('click', () => {
+    read();
+    if (d.slots.length >= pause.MAX_SLOTS) return ctx.toast(`Höchstens ${pause.MAX_SLOTS} Pausenzeiten. Gleiche Zeiten an mehreren Tagen passen in eine Zeile.`);
+    d.slots.push({ days: new Set([1, 2, 3, 4, 5]), start: 8 * 60, end: 12 * 60 }); d.plan = true; pageTab(body); });
   body.querySelectorAll('.sw-slot').forEach((row, i) => {
     row.querySelectorAll('[data-day]').forEach((b) => b.addEventListener('click', () => { read(); const s = d.slots[i], k = +b.dataset.day; if (s.days.has(k)) s.days.delete(k); else s.days.add(k); pageTab(body); }));
     row.querySelector('[data-del]').addEventListener('click', () => { read(); d.slots.splice(i, 1); pageTab(body); });
@@ -392,11 +404,11 @@ async function act(body, p, a, el) {
     const min = +el.value;
     el.value = '';
     if (!min) return;
-    const why = await ask({ title: `Timeout für ${name}`, text: `${name} kann Spielwerk ${min >= 1440 ? `${Math.round(min / 1440)} Tag(e)` : min >= 60 ? `${min / 60} Stunde(n)` : `${min} Minuten`} lang nicht benutzen. Ein Countdown zeigt, wann es wieder geht.`, input: 'Grund (optional, sieht die Person)', ok: 'Timeout geben' });
+    const why = await ask({ title: `Timeout für ${name}`, text: `${name} kann Spielwerk ${min >= 1440 ? `${Math.round(min / 1440)} Tag(e)` : min >= 60 ? `${min / 60} Stunde(n)` : `${min} Minuten`} lang nicht benutzen. Ein Countdown zeigt, wann es wieder geht.`, input: 'Grund (optional, sieht die Person)', choices: REASONS, ok: 'Timeout geben' });
     if (why === null) return;
     ban = { until: Date.now() + min * 60e3, why };
   } else if (a === 'ban') {
-    const why = await ask({ title: `${name} bannen?`, text: 'Die Person kann Spielwerk nicht mehr benutzen, bis du sie entsperrst. Ihre Spielstände bleiben erhalten.', input: 'Grund (optional, sieht die Person)', ok: 'Bannen', danger: true });
+    const why = await ask({ title: `${name} bannen?`, text: 'Die Person kann Spielwerk nicht mehr benutzen, bis du sie entsperrst. Ihre Spielstände bleiben erhalten.', input: 'Grund (optional, sieht die Person)', choices: REASONS, ok: 'Bannen', danger: true });
     if (why === null) return;
     ban = { perm: true, why };
   } else if (a === 'unban') {

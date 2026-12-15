@@ -33,6 +33,10 @@ export function zurichTime(y, mo, d, h, mi) {
 }
 
 // ---------- the timetable ----------
+// At most this many lines; firebase/firestore.rules allows the same ({0,39} = 1 + 39 lines). One line has
+// at most 16 characters ("1234567" + "0800-1200"), plus a comma between lines.
+export const MAX_SLOTS = 40;
+export const SLOTS_CHARS = MAX_SLOTS * 17;
 // "123450800-1200,..." -> [{ days: Set, start, end }] (minutes after midnight); broken parts are left out
 export function parseSlots(str) {
   const out = [];

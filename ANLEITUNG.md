@@ -163,7 +163,8 @@ sofort für alle, die Spielwerk offen haben; niemand muss neu laden.
   **Ende**: Dann läuft ein Countdown, und bei null ist Spielwerk von selbst wieder offen. Optional mit
   **Beginn** für eine Pause später (Besucher sehen 30 Minuten vorher einen Hinweis mit Countdown). Der
   **Stundenplan** pausiert jede Woche zu festen Zeiten (Schweizer Zeit), z. B. Montag bis Freitag 08:00–12:00;
-  «bis» früher als «von» geht über Mitternacht. Schalter und Stundenplan sind beide freiwillig: Ist beides aus,
+  «bis» früher als «von» geht über Mitternacht. Bis zu 40 Zeiten; gleiche Zeiten an mehreren Tagen passen in
+  eine Zeile (Tage einfach mit anklicken). Schalter und Stundenplan sind beide freiwillig: Ist beides aus,
   ist Spielwerk immer offen; ist die Pause ohne Ende an, bleibt sie, bis du sie ausschaltest. Überschrift und
   Text der Pausenseite kannst du ändern, «Vorschau» zeigt sie dir. Du selbst siehst während einer Pause die
   normale Seite mit einem gelben Hinweis. Auf der Pausenseite gibt es unten «Besitzer? Anmelden», falls du

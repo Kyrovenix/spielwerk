@@ -4,6 +4,7 @@
 // Everything read from the database is checked here first, the same way the rules check it.
 import { GAMES } from './catalog.js';
 import { setBlockedNames } from '../shared/net.js';
+import { SLOTS_CHARS } from './pause.js';
 
 export const SITE_DOC = 'site/config';
 const CACHE = 'spielwerk.cfg'; // the last known settings, so a pause shows at once on the next visit
@@ -34,7 +35,7 @@ export function applySiteCfg(cfg, { cache = true } = {}) {
     banner: str(cfg?.banner, 240),
     games,
     off,
-    pause: p ? { on: p.on === true, from: tms(p.from), until: tms(p.until), plan: p.plan === true, slots: str(p.slots, 400), title: str(p.title, 60), text: str(p.text, 300) } : null,
+    pause: p ? { on: p.on === true, from: tms(p.from), until: tms(p.until), plan: p.plan === true, slots: str(p.slots, SLOTS_CHARS), title: str(p.title, 60), text: str(p.text, 300) } : null,
     names: str(cfg?.names, 20000),
   });
   setBlockedNames(siteCfg.names);

@@ -203,12 +203,13 @@ async function firestoreTests() {
   // (bis 15.12.2026 scheiterte das Speichern ab 6 Spielen mit eigenen Texten)
   const GAMES12 = ['wabbelball', 'flaggen', 'pcstore', 'overdrive', 'bridge', 'rope', 'pinball', 'aircraft', 'factory', 'hoehenrausch', 'firnwache', 'polyrush'];
   const xs = (n) => 'x'.repeat(n);
-  const slots16 = Array.from({ length: 16 }, (_, i) => `1234567${String(i).padStart(2, '0')}00-${String(i + 1).padStart(2, '0')}30`).join(',');
+  // der grösste Stundenplan: 40 Zeiten, alle mit allen Tagen
+  const slotsMax = Array.from({ length: 40 }, (_, i) => `1234567${String(i % 24).padStart(2, '0')}00-${String((i + 1) % 24).padStart(2, '0')}30`).join(',');
   const full = {
     banner: xs(240), v: 2, names: 'gesperrt\n'.repeat(2222).slice(0, 20000),
     games: Object.fromEntries(GAMES12.map((g) => [g, { title: xs(40), hook: xs(140), tagline: xs(300), badge: xs(20) }])),
     off: Object.fromEntries(GAMES12.map((g, i) => [g, i % 2 ? 1 : 2])),
-    pause: { on: true, from: TS.fromMillis(Date.now() + 3600e3), until: TS.fromMillis(Date.now() + 7200e3), plan: true, slots: slots16, title: xs(60), text: xs(300) },
+    pause: { on: true, from: TS.fromMillis(Date.now() + 3600e3), until: TS.fromMillis(Date.now() + 7200e3), plan: true, slots: slotsMax, title: xs(60), text: xs(300) },
   };
   const legacy = { banner: '', games: { bridge: { badge: '' }, flaggen: { badge: '' }, hoehenrausch: { title: 'Murmelirun' }, overdrive: { badge: '' }, pcstore: { badge: '' }, rope: { badge: '' } } };
   const mine = { ...legacy, off: {}, names: '', v: 2, pause: { on: true, plan: false, slots: '', title: '', text: '' } };
@@ -230,7 +231,7 @@ async function firestoreTests() {
   });
   await test('SW-11: falsche Werte bei Spiele an/aus, Pause und Ankündigung werden abgewiesen', async () => {
     for (const off of [{ overdrive: 3 }, { overdrive: 0 }, { overdrive: '1' }, { ufo: 1 }]) await no(adminCfg({ ...mine, off }));
-    for (const p of [{ title: xs(61) }, { text: 5 }, { on: 'ja' }, { until: 123 }, { slots: slots16 + ',12345670000-0100' }, { x: 1 }]) await no(adminCfg({ ...mine, pause: { ...mine.pause, ...p } }));
+    for (const p of [{ title: xs(61) }, { text: 5 }, { on: 'ja' }, { until: 123 }, { slots: slotsMax + ',12345670000-0100' }, { x: 1 }]) await no(adminCfg({ ...mine, pause: { ...mine.pause, ...p } }));
     await no(adminCfg({ ...mine, pause: 'an' }));
     await no(adminCfg({ ...mine, banner: xs(241) }));
   });

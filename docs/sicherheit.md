@@ -14,7 +14,7 @@ Admin-Funktionen, Sperren und die neue Bestenliste können nichts speichern.
 | Test | Was | Ergebnis |
 |---|---|---|
 | bestehende Suiten (10 Dateien) | Spiellogik, Wabbelball-Netz und -Server, Overdrive-Netz, Online-Simulation | 271 von 271 |
-| `tests/site.test.mjs` (neu) | SW-01, SW-04, SW-05, SW-07, gesperrte Namen, Pause und Stundenplan | 12 von 12 |
+| `tests/site.test.mjs` (neu) | SW-01, SW-04, SW-05, SW-07, gesperrte Namen, Pause und Stundenplan (bis 40 Zeiten) | 13 von 13 |
 | `tests/wabbelball-server.test.mjs` (neu) | SW-14, SW-15: Standardwerte, Origins, kaputte Rahmen und Nachrichten, Grenzen, langsamer Empfänger | 5 von 5 |
 | `tests/rules/rules.test.mjs` (neu, Emulator) | beide Regeldateien mit Gast, unbestätigtem Konto, Konto A und B, Admin, unbestätigtem Admin, Raum-Host, Raumfremdem | 114 von 114 |
 | Fingerabdrücke im Browser (SW-16) | jede der 27 Bibliotheksdateien einzeln geladen; Gegenprobe mit absichtlich falschem Fingerabdruck | 27 von 27, Gegenprobe blockiert |

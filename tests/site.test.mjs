@@ -159,6 +159,15 @@ await test('Pause: Stundenplan in Schweizer Zeit, auch über Mitternacht und bei
   ok(P.formatSlots(P.parseSlots('123450800-1200,9x,672200-0600')) === '123450800-1200,672200-0600', 'kaputte Teile fallen weg');
   ok(P.pauseState({ plan: true, slots: '70000-0000' }, P.zurichTime(2026, 12, 20, 15, 0)).closed, 'ganzer Sonntag');
 });
+await test('Pause: Stundenplan mit 40 Zeiten, gleiche Grenze in Seite und Firestore-Regeln', () => {
+  ok(P.MAX_SLOTS === 40, 'höchstens 40 Zeiten');
+  const lines = Array.from({ length: P.MAX_SLOTS }, (_, i) => ({ days: new Set([1, 2, 3, 4, 5, 6, 7]), start: (i % 24) * 60, end: ((i + 1) % 24) * 60 + 30 }));
+  const slots = P.formatSlots(lines);
+  ok(slots.length <= P.SLOTS_CHARS, 'der längste Stundenplan passt in die Länge, die die Seite liest');
+  ok(P.parseSlots(slots).length === P.MAX_SLOTS, 'alle 40 Zeiten kommen zurück');
+  const rules = readFileSync(new URL('../firebase/firestore.rules', import.meta.url), 'utf8');
+  ok(rules.includes('{0,' + (P.MAX_SLOTS - 1) + '})?$'), 'die Firestore-Regeln erlauben genauso viele');
+});
 
 console.log(out.join('\n'));
 console.log(`\n${pass} bestanden, ${fail} fehlgeschlagen`);

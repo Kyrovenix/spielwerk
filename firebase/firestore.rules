@@ -259,13 +259,14 @@ service cloud.firestore {
     }
     // off: 1 = Pause (sichtbar, nicht spielbar), 2 = ausgeblendet
     function gamesOffOk(m) { return m.keys().hasOnly(games()) && m.values().hasOnly([1, 2]); }
-    // Pause der ganzen Seite: on (von Hand), from/until (optional), plan + slots (Stundenplan, optional)
+    // Pause der ganzen Seite: on (von Hand), from/until (optional), plan + slots (Stundenplan, optional,
+    // höchstens 40 Zeiten: {0,39} im Muster, gleich wie MAX_SLOTS in portal/pause.js)
     function tsOrNull(v) { return v == null || v is timestamp; }
     function pauseOk(p) {
       return p.keys().hasOnly(['on', 'from', 'until', 'plan', 'slots', 'title', 'text'])
         && p.get('on', false) is bool && p.get('plan', false) is bool
         && tsOrNull(p.get('from', null)) && tsOrNull(p.get('until', null))
-        && p.get('slots', '').matches('^([1-7]{1,7}[0-2][0-9][0-5][0-9]-[0-2][0-9][0-5][0-9](,[1-7]{1,7}[0-2][0-9][0-5][0-9]-[0-2][0-9][0-5][0-9]){0,15})?$')
+        && p.get('slots', '').matches('^([1-7]{1,7}[0-2][0-9][0-5][0-9]-[0-2][0-9][0-5][0-9](,[1-7]{1,7}[0-2][0-9][0-5][0-9]-[0-2][0-9][0-5][0-9]){0,39})?$')
         && p.get('title', '').matches('(?s).{0,60}') && p.get('text', '').matches('(?s).{0,300}');
     }
     // geprüft wird, was sich gegenüber dem gespeicherten Stand ändert (beim Anlegen alles)
