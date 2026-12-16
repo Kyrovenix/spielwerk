@@ -6,7 +6,8 @@ import { platform, account, moderation, directory } from '../shared/backend.js';
 import { cloud } from '../shared/cloudsave.js';
 import { setupAccountUi, paintAccount, renameDialog, trySetName } from './account.js';
 import { siteCfg, SITE_DOC, applySiteCfg, loadCachedCfg, toStore, gameState } from './site.js';
-import { setupAdmin, adminPage, adminBusy } from './admin.js';
+import { setupAdmin, adminPage, adminBusy, setMemeCount } from './admin.js';
+import { watchPending, stopWatching } from './admin-meme.js';
 import * as pause from './pause.js';
 import { TRACKS } from '../games/polyrush/tracks.js';
 import { fmtTime, MEDALS } from '../games/polyrush/common.js';
@@ -200,6 +201,14 @@ function wbSave() {
 const wbLocal = () => { const m = wbSave(); return m && m.xp > 0 ? { xp: m.xp, level: m.level, wins: m.wins } : null; };
 const wbCell = (r) => `<span class="sw-x">${fmtNum(r.wins)} Siege</span>Stufe ${r.level}`;
 
+// Meme Area: games, wins and the best meme on this device (no leaderboard, points count within one game)
+function maSave() {
+  const d = readJSON('memearea.v1');
+  if (!d || typeof d !== 'object' || !d.stats || typeof d.stats !== 'object') return null;
+  const n = (v) => Math.max(0, Math.round(+v || 0));
+  return { games: n(d.stats.games), wins: n(d.stats.wins), rounds: n(d.stats.rounds), memes: n(d.stats.memes), best: Math.round(+d.stats.best || 0), perfect: n(d.stats.perfect) };
+}
+
 // ---------- one description per leaderboard ----------
 // Some games have several lists (a machine, a track, the daily mission): `pick` remembers which.
 const pick = { pinball: 'neon', firnwache: 'all', polyrush: null, overdrive: 'stars', flaggen: 'mastered' };
@@ -210,6 +219,7 @@ function raceOptions() {
 function board(id) {
   const name = profile.name;
   switch (id) {
+    case 'memearea': return { metric: 'Partyspiel', rows: [], cell: () => '', empty: 'Keine Bestenliste: Die Punkte zählen nur innerhalb einer Partie.', note: 'Meme Area hat keine Bestenliste. Die Punkte zählen nur innerhalb einer Partie.' };
     case 'overdrive': {
       const L = oxLocal(), dId = dailyId();
       const opts = [['stars', 'Karriere-Sterne'], ['daily', `Tages-Challenge · ${dateLabel(zurichDate())}`], ...OX_TRACKS.map((x) => [x.id, `Zeitfahren · ${x.name} (${x.envName})`])];
@@ -303,6 +313,7 @@ function board(id) {
 // what this browser has reached in a game: { pct, text } or null when it was never played
 function mine(id) {
   switch (id) {
+    case 'memearea': { const m = maSave(); return m && (m.games || m.rounds) ? { pct: null, text: `${fmtNum(m.games)} ${m.games === 1 ? 'Partie' : 'Partien'} · ${fmtNum(m.wins)} ${m.wins === 1 ? 'Sieg' : 'Siege'}` } : null; }
     case 'overdrive': { const m = oxLocal(); return m && (m.races || m.stars) ? { pct: m.stars / OX_STARS, text: `${m.stars} / ${OX_STARS} ★ · ${m.cars} Autos · Level ${m.level}` } : null; }
     case 'wabbelball': { const m = wbSave(); return m && (m.matches || m.xp) ? { pct: m.need ? m.into / m.need : 1, text: `Stufe ${m.level} · ${fmtNum(m.wins)} Siege · ${m.ach} / ${WB_ACH} Erfolge` } : null; }
     case 'flaggen': { const m = fqLocal(); return m && m.started ? { pct: m.mastered / FQ_TOTAL, text: `${m.mastered} / ${FQ_TOTAL} Flaggen beherrscht${m.answers ? ` · ${Math.round((m.right / m.answers) * 100)} % richtig` : ''}` } : null; }
@@ -369,7 +380,25 @@ const bannerHtml = () => (siteCfg.banner ? `<div class="sw-banner"><span class="
 let owner = null; // null until the viewer is known, then true or false
 let siteDb = null;
 let siteSaving = false;
-function setAdminLinks() { $('sw-admin-nav').hidden = !owner; $('sw-admin-tab').hidden = !owner; }
+function setAdminLinks() {
+  $('sw-admin-nav').hidden = !owner; $('sw-admin-tab').hidden = !owner;
+  // the owner sees how many Meme Area submissions and reports wait (a number at the admin link)
+  if (owner === true && !setAdminLinks.watching) {
+    setAdminLinks.watching = true;
+    watchPending(({ total }) => {
+      setMemeCount(total);
+      for (const id of ['sw-admin-nav', 'sw-admin-tab']) {
+        const a = $(id);
+        if (!a) continue;
+        let b = a.querySelector('.sw-count');
+        if (!total) { b?.remove(); continue; }
+        if (!b) { b = document.createElement('span'); b.className = 'sw-count'; a.append(b); }
+        b.textContent = String(total);
+        b.title = `${total} offen in Meme Area`;
+      }
+    }).catch(() => {});
+  } else if (owner !== true && setAdminLinks.watching) { setAdminLinks.watching = false; stopWatching(); }
+}
 // the owner is whoever has an entry in admins/<uid> in the database (see ANLEITUNG.md)
 function followOwner() {
   const o = account.status === 'loading' ? null : account.admin === null ? null : account.admin === true;
@@ -522,7 +551,9 @@ function ownerLogin() {
 // ---------- routing ----------
 const PAGES = { bestenlisten: 'Bestenlisten', profil: 'Profil', admin: 'Admin' };
 const ROUTES = ['start', ...Object.keys(PAGES), ...GAMES.map((g) => g.id)];
-const route = () => { let h = ''; try { h = decodeURIComponent(location.hash.replace(/^#/, '')); } catch { h = ''; } h = ALIAS[h] || h; return ROUTES.includes(h) ? h : 'start'; };
+const route = () => { let h = ''; try { h = decodeURIComponent(location.hash.replace(/^#/, '')); } catch { h = ''; } h = h.split('/')[0]; h = ALIAS[h] || h; return ROUTES.includes(h) ? h : 'start'; };
+// an invite link of Meme Area: #memearea/join/<code>
+const inviteCode = () => /^#memearea\/join\/([A-Za-z0-9]{4,8})$/.exec(location.hash)?.[1] || null;
 let current = null; // mounted game {id, inst}
 let shown = null;
 let pendingIntent = null; // set by links that should start the game right away
@@ -672,7 +703,10 @@ function heroShow(i, restart) {
     <h1 class="sw-display"><a href="#${g.id}">${esc(g.title)}</a></h1>
     <p>${esc(g.tagline)}</p>
     <div class="sw-row">${playable(g.id) ? `<a class="sw-play" href="#${g.id}" data-intent="play">${ICON.play}${m ? 'Weiterspielen' : 'Spielen'}</a>` : '<span class="sw-badge sw-soft">Macht gerade Pause</span>'}<a class="sw-ghost" href="#${g.id}">Mehr zum Spiel</a></div>`;
-  $('sw-hero-side').innerHTML = `
+  $('sw-hero-side').innerHTML = g.noBoard ? `
+    <span class="sw-eyebrow">${esc(g.genre)} · online</span>
+    <p class="sw-note" style="margin:0;color:#dfe7f3">${esc(g.playHint || g.hook)}</p>
+    <div class="sw-mine-line"><span>Dein Stand</span><b>${m ? esc(m.text) : 'noch nicht gespielt'}</b></div>` : `
     <span class="sw-eyebrow">Bestenliste · ${esc(b.metric)}</span>
     <div class="sw-rows">${rowsHtml(b.rows, b.cell, 'Noch kein Eintrag. Platz 1 ist frei.', 3)}</div>
     <div class="sw-mine-line"><span>Dein Stand</span><b>${m ? esc(m.text) : 'noch nicht gespielt'}</b></div>`;
@@ -735,7 +769,7 @@ function home() {
   // one line per game: who leads, and where you stand
   $('sw-sec-champs').innerHTML = `
     <div class="sw-sec-head"><h2>Rekordhalter</h2><span class="sw-muted">Wer gerade vorne liegt</span><a class="sw-more-link sw-sp" href="#bestenlisten">Alle Bestenlisten${ICON.arrow}</a></div>
-    <div class="sw-champs">${shownGames().map((g) => {
+    <div class="sw-champs">${shownGames().filter((g) => !g.noBoard).map((g) => {
       const b = board(g.id), top = b.rows[0], mi = b.rows.findIndex((r) => r.me);
       return `<a class="sw-champ" href="#bestenlisten" data-board="${g.id}">
         <img src="${g.images.frames[0]}" alt="" loading="lazy">
@@ -791,7 +825,9 @@ function gamePage(g) {
     view.innerHTML = `<div class="sw-page-head"><span class="sw-eyebrow">Spiel</span><h1 class="sw-display">Gerade nicht verfügbar</h1><p>Dieses Spiel ist im Moment ausgeschaltet. Deine Spielstände und die Bestenliste bleiben erhalten.</p></div><a class="sw-more-link" href="#">${ICON.back}Alle Spiele</a>`;
     return;
   }
-  const intent = playable(g.id) ? pendingIntent : null;
+  const invite = g.id === 'memearea' ? inviteCode() : null;
+  if (invite) { try { history.replaceState(null, '', '#memearea'); } catch { /* old browser */ } }
+  const intent = playable(g.id) ? (invite ? `join:${invite}` : pendingIntent) : null;
   pendingIntent = null;
   const tabs = DEVICES.filter(([k]) => g.controls[k]);
   const shots = [g.images.hero, ...g.images.frames];
@@ -871,6 +907,9 @@ function gamePage(g) {
   if (!canFullscreen()) $('sw-fs').hidden = true;
   wireCards(view);
   refreshGameSide(g);
+  // drawn again while the game is still loading (e.g. saves from the account arrived): the game will
+  // mount into this new frame, so its start picture must not cover it
+  if (play.token && !current) $('sw-splash').hidden = true;
   if (intent) play(g, intent);
 }
 
@@ -884,8 +923,13 @@ function refreshGameSide(g) {
     <button class="sw-tool" id="sw-dislike" type="button" aria-pressed="${L.mine === -1}" aria-label="Gefällt mir nicht">${ICON.down}<span class="sw-n">${L.down}</span></button>`;
   $('sw-like').addEventListener('click', () => vote(g.id, L.mine === 1 ? 0 : 1));
   $('sw-dislike').addEventListener('click', () => vote(g.id, L.mine === -1 ? 0 : -1));
-  // leaderboard; an open list of tracks or machines is left alone
-  if (document.activeElement?.id !== 'sw-gpick') {
+  // a party game without leaderboard: how a game goes
+  if (g.noBoard) {
+    $('sw-gboard').innerHTML = `
+      <div class="sw-panel-h"><h3>So läuft eine Partie</h3></div>
+      <ol class="sw-note" style="margin:0;padding-left:18px;display:grid;gap:6px"><li>Lobby öffnen oder einer beitreten (Code oder Spielersuche).</li><li>Zufällige Vorlage bekommen, mit Text zum Meme machen.</li><li>Alle Memes nacheinander bewerten: ▲ +1000, neutral, ▼ −1000.</li><li>Nach allen Runden gewinnt, wer die meisten Punkte hat.</li></ol>
+      <p class="sw-note">${esc(board(g.id).note)}</p>`;
+  } else if (document.activeElement?.id !== 'sw-gpick') {
     const b = board(g.id);
     $('sw-gboard').innerHTML = `
       <div class="sw-panel-h"><h3>Bestenliste</h3><a class="sw-more-link" href="#bestenlisten" data-board="${g.id}">Ganze Liste${ICON.arrow}</a></div>
@@ -1014,8 +1058,8 @@ addEventListener('hashchange', closeShots);
 function boards(live) {
   // a live update must not close an open list of tracks or machines
   if (live && document.activeElement?.id === 'sw-bpick' && $('sw-bl')) return;
-  const games = shownGames();
-  const g = games.find((x) => x.id === boardGame) || games[0] || GAMES[0], b = board(g.id), cell = b.cellFull || b.cell;
+  const games = shownGames().filter((x) => !x.noBoard);
+  const g = games.find((x) => x.id === boardGame) || games[0] || GAMES.find((x) => !x.noBoard), b = board(g.id), cell = b.cellFull || b.cell;
   const mi = b.rows.findIndex((r) => r.me);
   const pod = (k) => {
     const r = b.rows[k];
@@ -1059,6 +1103,7 @@ function boards(live) {
 function profileDetails(id) {
   const kv = (rows) => `<div class="sw-kv">${rows.map(([k, v]) => `<span>${esc(k)}</span><span>${v}</span>`).join('')}</div>`;
   switch (id) {
+    case 'memearea': { const m = maSave() || { games: 0, wins: 0, rounds: 0, memes: 0, best: 0, perfect: 0 }; return kv([['Partien · Siege', `${fmtNum(m.games)} · ${fmtNum(m.wins)}`], ['Runden gespielt', fmtNum(m.rounds)], ['Memes gemacht', fmtNum(m.memes)], ['Bestes Meme', `${m.best > 0 ? '+' : ''}${fmtNum(m.best)} Punkte`], ['Perfekte Memes (alle ▲)', fmtNum(m.perfect)]]); }
     case 'overdrive': { const m = oxLocal(); return kv([['Karriere-Sterne', `${m.stars} / ${OX_STARS}`], ['Autos in der Garage', `${m.cars} / 60`], ['Level', m.level], ['Rennen · Siege', `${fmtNum(m.races)} · ${fmtNum(m.wins)}`], ['Knockdowns', fmtNum(m.kd)], ['Gefahrene km', fmtNum(m.km)], ['Zeitrekorde', Object.keys(m.records).length]]); }
     case 'wabbelball': { const m = wbSave(); if (!m) return kv([['Stufe', '1']]); return kv([['Stufe · Erfahrung', `${m.level} · ${fmtNum(m.xp)} EP`], ['Matches · Siege', `${fmtNum(m.matches)} · ${fmtNum(m.wins)}`], ['Siege gegen den Experten', fmtNum(m.expert)], ['Online-Matches · Siege', `${fmtNum(m.onlineM)} · ${fmtNum(m.onlineW)}`], ['Längster Ballwechsel', `${m.rally} Berührungen`], ['Schnellster Ball', `${m.kmh} km/h`], ['Übungen geschafft', `${m.drills} / 6`], ['Erfolge', `${m.ach} / ${WB_ACH}`]]); }
     case 'flaggen': { const m = fqLocal(); return kv([['Beherrscht', `${m.mastered} / ${FQ_TOTAL}`], ['Fast gelernt', m.almost], ['Quizrunden', fmtNum(m.rounds)], ['Antworten · richtig', `${fmtNum(m.answers)} · ${m.answers ? Math.round((m.right / m.answers) * 100) : 0} %`], ['Längste Serie', m.streak], ['Offene Fehler', m.errors], ['Angeschaute Lernkarten', fmtNum(m.cards)]]); }
@@ -1088,7 +1133,7 @@ function profilePage(keepInput) {
   const states = shownGames().map((g) => [g, mine(g.id)]);
   const started = states.filter(([, m]) => m).length;
   const stars = (beLocal()?.stars || 0) + (rpSave()?.stars || 0);
-  const firsts = lb.online ? shownGames().filter((g) => board(g.id).rows[0]?.me).length : null;
+  const firsts = lb.online ? shownGames().filter((g) => !g.noBoard && board(g.id).rows[0]?.me).length : null;
   const liked = shownGames().filter((g) => likeInfo(g.id).mine === 1);
   // played games first, in the order of the catalogue
   states.sort((a, b) => !!b[1] - !!a[1]);

@@ -7,6 +7,7 @@ import { siteCfg, BASE, baseBadge, gameState } from './site.js';
 import { account, platform } from '../shared/backend.js';
 import { lb, cleanName } from '../shared/net.js';
 import * as pause from './pause.js';
+import { memeTab } from './admin-meme.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const two = (n) => String(n).padStart(2, '0');
@@ -24,7 +25,14 @@ let filter = { q: '', kind: 'all' };
 let busy = false;
 
 const head = () => `<div class="sw-page-head"><span class="sw-eyebrow">Besitzer</span><h1 class="sw-display">Admin</h1><p>Seite pausieren, Spiele ein- und ausschalten, Namen und Sperren der Spieler, Texte. Nur du siehst diese Seite.</p></div>`;
-const TABS = [['seite', 'Seite & Pause'], ['spiele', 'Spiele'], ['spieler', 'Spieler'], ['namen', 'Gesperrte Namen'], ['wartung', 'Wartung']];
+const TABS = [['seite', 'Seite & Pause'], ['spiele', 'Spiele'], ['spieler', 'Spieler'], ['namen', 'Gesperrte Namen'], ['meme', 'Meme Area'], ['wartung', 'Wartung']];
+// open submissions and reports of Meme Area (portal.js follows them while the owner is signed in)
+let memeCount = 0;
+export function setMemeCount(n) {
+  memeCount = n | 0;
+  const b = ctx?.view.querySelector('[data-tab="meme"]');
+  if (b) b.textContent = memeCount ? `Meme Area (${memeCount})` : 'Meme Area';
+}
 
 export function adminPage() {
   const view = ctx.view;
@@ -34,7 +42,7 @@ export function adminPage() {
   if (o === false) { location.hash = ''; return; }
   view.innerHTML = `${head()}
     ${ctx.db() ? '' : '<p class="sw-status sw-off">Keine Datenbank verbunden: Änderungen können nicht gespeichert werden.</p>'}
-    <div class="sw-atabs" role="tablist" aria-label="Bereiche der Admin-Seite">${TABS.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === tab}">${esc(l)}</button>`).join('')}</div>
+    <div class="sw-atabs" role="tablist" aria-label="Bereiche der Admin-Seite">${TABS.map(([k, l]) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === tab}">${esc(k === 'meme' && memeCount ? `${l} (${memeCount})` : l)}</button>`).join('')}</div>
     <div id="sw-admin-body"></div>`;
   view.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; adminPage(); view.querySelector(`[data-tab="${tab}"]`)?.focus(); }));
   const body = view.querySelector('#sw-admin-body');
@@ -42,6 +50,7 @@ export function adminPage() {
   else if (tab === 'spiele') gamesTab(body);
   else if (tab === 'spieler') playersTab(body);
   else if (tab === 'namen') namesTab(body);
+  else if (tab === 'meme') memeTab(body, { toast: ctx.toast, ask, goPlayers: (name) => { tab = 'spieler'; filter.q = name; filter.kind = 'all'; adminPage(); } });
   else maintenanceTab(body);
 }
 // the page may be redrawn by a live update unless the owner is typing in it
@@ -501,7 +510,7 @@ function maintenanceTab(body) {
     </section>
     <section class="sw-panel">
       <div class="sw-panel-h"><h2>Online-Räume aufräumen</h2></div>
-      <p class="sw-note">Räume, deren Zeit abgelaufen ist (zum Beispiel nach einem geschlossenen Tab), werden entfernt. Laufende Räume bleiben.</p>
+      <p class="sw-note">Räume, deren Zeit abgelaufen ist (zum Beispiel nach einem geschlossenen Tab), werden entfernt: Wabbelball, Overdrive X und Meme Area. Laufende Räume bleiben.</p>
       <div class="sw-row"><button class="sw-ghost sw-sm" type="button" id="sw-m-rooms">Abgelaufene Räume entfernen</button><span class="sw-note" id="sw-m-rooms-st"></span></div>
     </section>`;
   const setLine = (id, kind, text) => { const e = body.querySelector(id); if (e) { e.className = `sw-status sw-${kind}`; e.textContent = text; } };

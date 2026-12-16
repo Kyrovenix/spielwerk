@@ -9,3 +9,6 @@ desktop.ini
 
 # Artefakt aus tools/build-site.mjs
 dist/
+
+# Zwischenspeicher von tools/memes/build.mjs
+tools/memes/.cache/

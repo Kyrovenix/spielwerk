@@ -27,6 +27,8 @@ Zwischen Schritt 1 und 4 kann die neue Seite noch nicht alles speichern (Bestenl
 läuft aber und zeigt die alten Werte. Wer die Seite schon offen hatte, lädt sie neu: Ältere offene Seiten
 können nach Schritt 3 und 4 nichts mehr in die Bestenliste schreiben und keine Online-Räume mehr öffnen.
 
+**Meme Area:** Die beiden Regeldateien enthalten auch die Regeln für Meme Area; ohne sie öffnet das Spiel keine Lobbys. Bekannte Templates (nur Admin, private Lobbys) danach nach [memearea.md](memearea.md), Abschnitt 5.4, importieren.
+
 **Indizes:** keine nötig. Alle Abfragen nutzen die Einzelfeld-Indizes, die Firebase selbst anlegt
 (`players.s`, `tracks.o`, `lb.moved`); der Raum-Index steht in den Datenbankregeln (`.indexOn`).
 

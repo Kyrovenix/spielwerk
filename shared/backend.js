@@ -11,12 +11,18 @@
 //                  the rules) and the presence of every seat (peers/<n>). Only who holds a seat reads
 //                  and writes in the room; seat 0 is the host who created it. The search for an
 //                  opponent meets in lobby/<game>.
+//   Party rooms    Realtime Database: ma/<code> for Meme Area, up to 16 players and 8 spectators, the
+//                  host can change (meta/h). Seats are claimed together with a random token
+//                  (mem/<account> -> token -> tok/<token> = seat), so the host can remove a player
+//                  by token without ever seeing account ids. Public rooms are announced in lobby/ma.
 //
 // The site and the games only use the small interface they used on their first host:
 //   platform.use('db')    -> { collection(path), doc(path), query(...), batch(), tx(fn), ... }
 //   platform.use('user')  -> { id(), can('data.write'), isOwner() }
 //   platform.use('room')  -> { join(name, {create, seats, player}) -> room, lobby(game) -> room }
 //                            room: { seat, host, presence(state), peers(), onPeers(cb), onGone(cb), leave() }
+//   platform.use('party') -> { create(game, opts), join(game, code, opts), rooms(game), serverNow() }
+//                            party: { code, seat, on(path, cb), get, set, update, remove, tx, presence, leave }
 //   platform.use('admin') -> the owner's tools (only for the owner, the rules check again)
 // plus `account` (sign-up, sign-in, sign-out), `moderation` (bans and a blocked name of this
 // browser's account) and `directory` (the entry with the player's name for the owner).
@@ -25,6 +31,7 @@ import { firebaseConfig } from '../firebase-config.js';
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.0/';
 const PRESENCE_MAX = 8000; // characters of one presence (JSON), also in the rules
 const LOBBY_MAX = 1500;
+const LOBBY_GAMES = ['wb', 'ma']; // Wabbelball: search for an opponent; Meme Area: public rooms
 // a room lives this long; the host extends it every half hour while it is open. The rules allow at
 // most 6 h by the server's clock, so a device whose clock is up to 3 h off can still open rooms.
 const ROOM_HOURS = 3;
@@ -639,8 +646,9 @@ function roomApi({ rtdb, R }) {
 
     // The public search for an opponent: everybody signed in sees everybody here, so the entries
     // carry only what the search needs. Which account owns an entry stays in lobbyown/ (not readable).
+    // Meme Area uses the same list to announce its public rooms (lobby/ma).
     async lobby(game, { player } = {}) {
-      if (game !== 'wb') throw fail('invalid_argument', 'Unbekanntes Spiel');
+      if (!LOBBY_GAMES.includes(game)) throw fail('invalid_argument', 'Unbekanntes Spiel');
       const uid = account.uid;
       if (!uid) throw fail('not_granted', 'Nicht angemeldet');
       if (moderation.banned) throw fail('banned', 'Gesperrt');
@@ -666,6 +674,210 @@ function roomApi({ rtdb, R }) {
 function rtdbError(e) {
   const m = String(e?.code || e?.message || e);
   return Object.assign(new Error(m), { code: /permission/i.test(m) ? 'permission_denied' : m, cause: e });
+}
+
+// ---------- party rooms (Meme Area) ----------
+// ma/<code>: meta (host seat h, expiry x, free seats s, public pub, heartbeat hb), the game's own
+// nodes, seat/<n> = account (readable only by the rules and the owner of the site), mem/<account> =
+// token, tok/<token> = seat, peers/<n> = { p: presence JSON, k: token, t: server time }.
+// Seats 0..15 play, 16..23 watch. firebase/database.rules.json checks every step.
+const PARTY = { ma: { root: 'ma', players: 16, spectators: 8 } };
+const PARTY_HOURS = 3;
+const PARTY_CODE_RE = /^[a-z2-9]{6}$/;
+const PARTY_PRESENCE_MAX = 600;
+const partyCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+const partyToken = () => 'k' + Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => 'abcdefghijkmnopqrstuvwxyz0123456789'[b % 35]).join('');
+// the seats a room offers: players 0..max-1, spectators 16..23 when allowed
+// players: false closes the player seats (a game is running and the lobby does not take latecomers)
+export const partySeats = (max, spec, players = true) => `,${[...(players ? Array.from({ length: Math.max(2, Math.min(16, max | 0)) }, (_, i) => i) : []), ...(spec ? [16, 17, 18, 19, 20, 21, 22, 23] : [])].join(',')},`.replace(',,', ',');
+
+// c: { rtdb, R }; opts.uid(): the account of this browser; opts.touch(name): note the name for the
+// owner's directory (left out in tests)
+export function partyApi(c, { uid = () => account.uid, touch = (n) => directory.touch(n) } = {}) {
+  const { rtdb, R } = c;
+  if (!rtWatch) { rtWatch = true; R.onValue(R.ref(rtdb, '.info/serverTimeOffset'), (s) => { rtOffset = +s.val() || 0; }); }
+  const TS = R.serverTimestamp();
+
+  function open(game, code, seat, token, { spectator, pres = '' }) {
+    const base = `${PARTY[game].root}/${code}`;
+    const ref = (p) => R.ref(rtdb, p ? `${base}/${p}` : base);
+    const me = String(seat);
+    const peerRef = ref(`peers/${me}`);
+    const goneCbs = new Set();
+    let left = false, last = pres, wasOn = true;
+    const offs = [];
+    const gone = (why) => { if (left) return; for (const cb of [...goneCbs]) { try { cb(why); } catch (e) { console.warn(e); } } };
+    const writePresence = async (p) => {
+      await R.set(peerRef, { p, k: token, t: TS });
+      await R.onDisconnect(peerRef).remove();
+    };
+    offs.push(R.onValue(R.ref(rtdb, '.info/connected'), (s) => {
+      const on = s.val() === true;
+      // the server removed the presence while the connection was gone: write it again
+      if (on && !wasOn && !left) writePresence(last).catch(() => gone('lost'));
+      wasOn = on;
+    }));
+    const h = {
+      game, code, seat: me, token, spectator: !!spectator,
+      serverNow,
+      ts: TS,
+      on(path, cb, onErr) {
+        const off = R.onValue(ref(path), (s) => cb(s.val()), (e) => { onErr?.(rtdbError(e)); });
+        offs.push(off);
+        return () => { off(); const i = offs.indexOf(off); if (i >= 0) offs.splice(i, 1); };
+      },
+      async get(path) { try { return (await R.get(ref(path))).val(); } catch (e) { throw rtdbError(e); } },
+      async set(path, v) { try { await R.set(ref(path), v); } catch (e) { throw rtdbError(e); } },
+      async remove(path) { try { await R.remove(ref(path)); } catch (e) { throw rtdbError(e); } },
+      // paths relative to the room
+      async update(map) {
+        const m = {};
+        for (const [k, v] of Object.entries(map)) m[`${base}/${k}`] = v;
+        try { await R.update(R.ref(rtdb), m); } catch (e) { throw rtdbError(e); }
+      },
+      async tx(path, fn) {
+        try { const r = await R.runTransaction(ref(path), fn, { applyLocally: false }); return { committed: r.committed, value: r.snapshot.val() }; } catch (e) { throw rtdbError(e); }
+      },
+      async presence(state) {
+        if (left) throw fail('gone');
+        const s = JSON.stringify(state ?? null);
+        if (s.length > PARTY_PRESENCE_MAX) throw fail('invalid_argument', 'Präsenz zu gross');
+        if (s === last) return;
+        last = s;
+        try { await writePresence(s); } catch (e) { throw rtdbError(e); }
+      },
+      onGone(cb) { goneCbs.add(cb); return () => goneCbs.delete(cb); },
+      // write the presence again (after it was removed while the connection was gone)
+      async again() { if (left) throw fail('gone'); try { await writePresence(last); } catch (e) { throw rtdbError(e); } },
+      _lost: gone,
+      // close: the whole room goes (the host when nobody else is left)
+      async leave({ close = false } = {}) {
+        if (left) return;
+        left = true;
+        offs.splice(0).forEach((f) => { try { f(); } catch { /* gone */ } });
+        goneCbs.clear();
+        try { await R.onDisconnect(peerRef).cancel(); } catch { /* gone */ }
+        sessionSet(`spielwerk.party.${game}`, null);
+        try {
+          if (close) await R.remove(ref());
+          else await R.update(R.ref(rtdb), { [`${base}/peers/${me}`]: null, [`${base}/seat/${me}`]: null, [`${base}/mem/${uid()}`]: null, [`${base}/tok/${token}`]: null });
+        } catch (e) { console.warn('Spielwerk: Raum nicht sauber verlassen', e?.code || e); }
+      },
+    };
+    sessionSet(`spielwerk.party.${game}`, `${code}|${me}`);
+    return h;
+  }
+
+  return {
+    serverNow,
+    // a new room; this browser is the host on seat 0. data: the game's first nodes (cfg, st …).
+    async create(game, { pub = false, max = 8, spec = true, data = {}, player } = {}) {
+      if (!PARTY[game]) throw fail('invalid_argument', 'Unbekanntes Spiel');
+      const me = uid();
+      if (!me) throw fail('not_granted', 'Nicht angemeldet');
+      if (moderation.banned) throw fail('banned', 'Gesperrt');
+      for (let i = 0; i < 5; i++) {
+        const code = partyCode(), token = partyToken();
+        const room = {
+          ...data,
+          meta: { h: '0', x: serverNow() + PARTY_HOURS * 3600e3, s: partySeats(max, spec), pub: !!pub, v: 1, c: serverNow(), hb: TS },
+          seat: { 0: me }, mem: { [me]: token }, tok: { [token]: '0' },
+          peers: { 0: { p: JSON.stringify(player?.presence ?? null), k: token, t: TS } },
+        };
+        try {
+          await R.set(R.ref(rtdb, `${PARTY[game].root}/${code}`), room);
+        } catch (e) {
+          const err = rtdbError(e);
+          if (err.code === 'permission_denied' && i < 4) continue; // the code is taken
+          throw err;
+        }
+        const h = open(game, code, 0, token, { spectator: false, pres: room.peers[0].p });
+        try { await R.onDisconnect(R.ref(rtdb, `${PARTY[game].root}/${code}/peers/0`)).remove(); } catch { /* armed again on the next write */ }
+        if (player?.name) touch(player.name);
+        return h;
+      }
+      throw fail('exists', 'Kein freier Code');
+    },
+
+    // Join a room by its code. A browser that already has a seat there gets it back.
+    // Errors: missing, full, kicked, banned, not_granted.
+    async join(game, code, { spectator = false, player } = {}) {
+      if (!PARTY[game]) throw fail('invalid_argument', 'Unbekanntes Spiel');
+      code = String(code || '').toLowerCase();
+      if (!PARTY_CODE_RE.test(code)) throw fail('missing', 'Ungültiger Code');
+      const me = uid();
+      if (!me) throw fail('not_granted', 'Nicht angemeldet');
+      if (moderation.banned) throw fail('banned', 'Gesperrt');
+      const base = `${PARTY[game].root}/${code}`;
+      const val = async (p) => (await R.get(R.ref(rtdb, `${base}/${p}`))).val();
+      let meta = null;
+      try { meta = await val('meta'); } catch { meta = null; }
+      if (!meta || !(meta.x > serverNow())) throw fail('missing', 'Diesen Raum gibt es nicht.');
+      const pres = JSON.stringify(player?.presence ?? null);
+      // back to the own seat (reload, lost connection)
+      let old = null;
+      try { old = await val(`mem/${me}`); } catch { old = null; }
+      if (old) {
+        let kicked = false;
+        try { kicked = (await val(`kick/${old}`)) === true; } catch { kicked = false; }
+        if (kicked) throw fail('kicked', 'Entfernt');
+        let s = null;
+        try { s = await val(`tok/${old}`); } catch { s = null; }
+        if (s !== null && s !== undefined) {
+          try {
+            await R.set(R.ref(rtdb, `${base}/peers/${s}`), { p: pres, k: old, t: TS });
+            await R.onDisconnect(R.ref(rtdb, `${base}/peers/${s}`)).remove();
+            if (player?.name) touch(player.name);
+            return open(game, code, s, old, { spectator: +s >= 16, pres });
+          } catch { /* the seat was given away: take a new one below */ }
+        }
+      }
+      const free = String(meta.s || '').split(',').filter((x) => /^\d{1,2}$/.test(x)).map(Number).filter((n) => (spectator ? n >= 16 : n < 16));
+      const before = +(sessionGet(`spielwerk.party.${game}`) || '').split('|')[1];
+      // the host keeps the number of players in meta/n: the seats from there on are most likely free
+      const n = Number.isInteger(meta.n) && meta.n >= 0 ? meta.n : 0;
+      const sorted = spectator ? free : [...free.filter((s) => s >= n), ...free.filter((s) => s < n)];
+      const order = [...new Set([...(Number.isInteger(before) && free.includes(before) ? [before] : []), ...sorted])];
+      for (const s of order) {
+        const token = partyToken();
+        const up = {
+          [`${base}/seat/${s}`]: me, [`${base}/mem/${me}`]: token, [`${base}/tok/${token}`]: String(s),
+          [`${base}/peers/${s}`]: { p: pres, k: token, t: TS },
+        };
+        if (old) up[`${base}/tok/${old}`] = null;
+        try {
+          await R.update(R.ref(rtdb), up);
+        } catch { continue; } // taken
+        try { await R.onDisconnect(R.ref(rtdb, `${base}/peers/${s}`)).remove(); } catch { /* later */ }
+        if (player?.name) touch(player.name);
+        return open(game, code, s, token, { spectator: s >= 16, pres });
+      }
+      if (moderation.banned) throw fail('banned', 'Gesperrt');
+      throw fail('full', 'Der Raum ist voll.');
+    },
+
+    // the public rooms announced in lobby/<game>: [{ key, p }]
+    async rooms(game) {
+      if (!LOBBY_GAMES.includes(game)) return [];
+      let v = null;
+      try { v = (await R.get(R.ref(rtdb, `lobby/${game}`))).val(); } catch (e) { throw rtdbError(e); }
+      const out = [];
+      for (const [key, e] of Object.entries(v || {})) {
+        if (typeof e?.p !== 'string' || e.p.length > LOBBY_MAX) continue;
+        try { const p = JSON.parse(e.p); if (p && typeof p === 'object') out.push({ key, p }); } catch { /* broken entry */ }
+      }
+      return out;
+    },
+    // the room this tab was in (after a reload): { code, seat } or null
+    lastRoom(game) {
+      const [code, seat] = String(sessionGet(`spielwerk.party.${game}`) || '').split('|');
+      return PARTY_CODE_RE.test(code || '') ? { code, seat } : null;
+    },
+    // an expired room can be removed by anybody (a tab closed without leaving)
+    async removeExpired(game, code) {
+      try { await R.remove(R.ref(rtdb, `${PARTY[game].root}/${code}`)); return true; } catch { return false; }
+    },
+  };
 }
 
 // ---------- the owner's tools ----------
@@ -757,14 +969,23 @@ function adminApi({ F, fs, R, rtdb }) {
       return { pid };
     },
     // rooms whose time ran out (left behind by a closed tab): removed, returns how many
+    // (Wabbelball and Overdrive in rooms/, Meme Area in ma/)
     async cleanupRooms() {
       if (!rtdb) return 0;
-      const s = await R.get(R.query(R.ref(rtdb, 'rooms'), R.orderByChild('meta/x'), R.endAt(serverNow()), R.limitToFirst(50)));
       const del = {};
-      s.forEach((c) => { del[`rooms/${c.key}`] = null; });
+      for (const root of ['rooms', 'ma']) {
+        const s = await R.get(R.query(R.ref(rtdb, root), R.orderByChild('meta/x'), R.endAt(serverNow()), R.limitToFirst(50)));
+        s.forEach((c) => { del[`${root}/${c.key}`] = null; });
+      }
       const n = Object.keys(del).length;
       if (n) await R.update(R.ref(rtdb), del);
       return n;
+    },
+    // Meme Area: the account on a seat of a room that still exists (reports name room and seat).
+    // Only the owner can read this (rules: ma is readable for admins/<uid> = true).
+    async partySeatUid(code, seat) {
+      if (!rtdb || !/^[a-z2-9]{6}$/.test(String(code)) || !/^\d{1,2}$/.test(String(seat))) return '';
+      try { return String((await R.get(R.ref(rtdb, `ma/${code}/seat/${seat}`))).val() || ''); } catch { return ''; }
     },
   };
 }
@@ -779,6 +1000,7 @@ export const platform = {
     if (name === 'db') return dbApi(c);
     if (name === 'user') return userApi(c);
     if (name === 'room') return c.rtdb && account.uid ? roomApi(c) : null;
+    if (name === 'party') return c.rtdb && account.uid ? partyApi(c) : null;
     if (name === 'admin') return account.admin === true ? adminApi(c) : null;
     return null;
   },

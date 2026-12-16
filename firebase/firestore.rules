@@ -15,6 +15,12 @@ rules_version = '2';
 //   site/config                   Texte, Spiele an/aus, Pause der Seite: schreibt nur der Admin
 //   users/<konto>, saves/<konto>  Vor- und Nachname, Spielstände: nur die Person selbst
 //   lb/<konto>                    alte Bestenliste: nur noch lesen und löschen (wird übernommen)
+//   memeSubs/<id>                 Meme Area: eingereichte Vorlagen (Moderation), nur Einreichende und Admin
+//   memeTpl/<id>, memeIdx/all     Meme Area: angenommene Vorlagen und ihr Verzeichnis, öffentlich lesbar, schreibt nur der Admin
+//   memeCfg/catalog               Meme Area: Kategorien ändern und Vorlagen abschalten (mitgelieferte Sammlung), nur Admin
+//   memeReports/<id>              Meme Area: Meldungen (mit Ablaufdatum), liest nur der Admin
+//   memeQuota/<konto>             Meme Area: Zähler gegen Spam (Einreichungen, Meldungen pro Tag)
+//   memeExt/<id>, memeExtIdx/all  Meme Area: bekannte Templates (ohne freie Lizenz), nur Admin, nie öffentlich
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -40,7 +46,7 @@ service cloud.firestore {
     function num(v, lo, hi) { return (v is int || v is float) && v >= lo && v <= hi; }
     function atOk(m) { return !('at' in m) || str(m.at, 32); }
     // die Spiele der Seite (murmeli: alter Name von hoehenrausch)
-    function games() { return ['wabbelball', 'flaggen', 'pcstore', 'overdrive', 'bridge', 'rope', 'pinball', 'aircraft', 'factory', 'hoehenrausch', 'firnwache', 'polyrush']; }
+    function games() { return ['memearea', 'wabbelball', 'flaggen', 'pcstore', 'overdrive', 'bridge', 'rope', 'pinball', 'aircraft', 'factory', 'hoehenrausch', 'firnwache', 'polyrush']; }
     function voteGames() { return games().concat(['murmeli']); }
 
     // Spielernamen: 1 bis 18 Zeichen, keine Steuerzeichen, nicht auf der Liste gesperrter Namen
@@ -182,7 +188,7 @@ service cloud.firestore {
         && da - db == (va.get(k, 0) == -1 ? 1 : 0) - (vb.get(k, 0) == -1 ? 1 : 0);
     }
     function votesShape(d) {
-      return d.keys().hasOnly(['g', 'k']) && d.g is map && d.g.keys().hasOnly(voteGames()) && d.g.size() <= 13 && str(d.get('k', ''), 20);
+      return d.keys().hasOnly(['g', 'k']) && d.g is map && d.g.keys().hasOnly(voteGames()) && d.g.size() <= 14 && str(d.get('k', ''), 20);
     }
     function countsShape(d) {
       return d.keys().hasOnly(['up', 'down']) && d.get('up', {}) is map && d.get('down', {}) is map
@@ -250,6 +256,7 @@ service cloud.firestore {
     }
     function gamesTextOk(gm) {
       return gm.keys().hasOnly(games())
+        && (!('memearea' in gm) || gameTextOk(gm.memearea))
         && (!('wabbelball' in gm) || gameTextOk(gm.wabbelball)) && (!('flaggen' in gm) || gameTextOk(gm.flaggen))
         && (!('pcstore' in gm) || gameTextOk(gm.pcstore)) && (!('overdrive' in gm) || gameTextOk(gm.overdrive))
         && (!('bridge' in gm) || gameTextOk(gm.bridge)) && (!('rope' in gm) || gameTextOk(gm.rope))
@@ -310,7 +317,7 @@ service cloud.firestore {
     // Spielstände in der Cloud: nur die Person selbst, nur bekannte Spielwerk-Einträge (shared/savekeys.js)
     function saveKey(k) {
       return k is string && k.size() <= 80
-        && k.matches('^(spielwerk[.](profile|site)|polyrush[.]v1|polyrush[.]ghost[.][A-Za-z0-9_-]{1,40}|firnwache[.]v1|hoehenrausch[.]v1|murmeli[.]v1|factorytycoon[.][a-z0-9_.]{1,40}|aircraftassembly[.][a-z0-9_.]{1,40}|bridgeengineer[.]v1|flaggenquiz[.]v1|pinball[.]v1|ropephysics[.]v1|overdrivex[.]v1|wabbelball[.]save|yopcs_save_v1|yopcs_settings)$')
+        && k.matches('^(spielwerk[.](profile|site)|polyrush[.]v1|polyrush[.]ghost[.][A-Za-z0-9_-]{1,40}|firnwache[.]v1|hoehenrausch[.]v1|murmeli[.]v1|factorytycoon[.][a-z0-9_.]{1,40}|aircraftassembly[.][a-z0-9_.]{1,40}|bridgeengineer[.]v1|flaggenquiz[.]v1|pinball[.]v1|ropephysics[.]v1|overdrivex[.]v1|wabbelball[.]save|memearea[.]v1|yopcs_save_v1|yopcs_settings)$')
         && !k.matches('.*[.](bak|bad|broken|tmp)$');
     }
     function headId(k) { return 'k_' + k.replace('[.]', '%2E'); }
@@ -329,6 +336,102 @@ service cloud.firestore {
       allow list: if (member() && own(uid)) || isAdmin();
       allow create, update: if member() && own(uid) && notBanned() && saveOk(uid, key, request.resource.data);
       allow delete: if (member() && own(uid)) || isAdmin();
+    }
+
+    // ---------- Meme Area: eigene Vorlagen, Meldungen, Zähler gegen Spam ----------
+    // Fertige Memes werden nie hier gespeichert (nur Text, Position und Vorlage im Online-Raum). Hier liegen
+    // nur eingereichte Vorlagen (bis der Admin entscheidet), angenommene Vorlagen und Meldungen.
+    function memeCats() { return ['classic', 'animals', 'reactions', 'internet', 'art', 'sport', 'gaming', 'streamer', 'spongebob', 'gif']; }
+    function memeId(id) { return id.matches('^[A-Za-z0-9]{20}$'); }
+    function memeName(n) { return n is string && n.size() >= 2 && n.size() <= 60 && !n.matches('.*[\\x00-\\x1f<>].*'); }
+    function memeCatsOk(c) { return c is list && c.size() >= 1 && c.size() <= 3 && c.toSet().hasOnly(memeCats()); }
+    function memeImgOk(d) {
+      return d.mime in ['image/webp', 'image/jpeg', 'image/png', 'image/gif'] && int(d.w, 64, 4096) && int(d.h, 64, 4096)
+        && int(d.fr, 1, 120) && int(d.sz, 100, 720000) && d.d is string && d.d.size() >= 100 && d.d.size() <= 970000;
+    }
+    // Zähler pro Konto und Tag (UTC): höchstens 5 Einreichungen (60 s Abstand) und 20 Meldungen (10 s
+    // Abstand). Der Zähler ändert sich nur zusammen mit einer neuen Einreichung oder Meldung, immer um 1.
+    function memeDay() { return math.floor(request.time.toMillis() / 86400000); }
+    function quotaOk(id, kind, other, tk, tko, limit, gapS) {
+      let q = /databases/$(database)/documents/memeQuota/$(request.auth.uid);
+      let b = exists(q) ? get(q).data : {};
+      let a = getAfter(q).data;
+      let same = b.get('day', -1) == memeDay();
+      return existsAfter(q) && a.day == memeDay() && a.last == id
+        && a.get(kind, 0) == (same ? b.get(kind, 0) : 0) + 1 && a.get(kind, 0) <= limit
+        && a.get(other, 0) == (same ? b.get(other, 0) : 0)
+        && a.get(tk, null) == request.time && a.get(tko, null) == b.get(tko, null)
+        && (!(tk in b) || b.get(tk, request.time) + duration.value(gapS, 's') <= request.time);
+    }
+    function memeSubOk(d) {
+      return d.keys().hasOnly(['u', 'by', 'n', 'c', 'src', 'lic', 'mime', 'w', 'h', 'fr', 'sz', 'd', 'at', 'st'])
+        && d.u == request.auth.uid && str(d.by, 18) && memeName(d.n) && memeCatsOk(d.c) && str(d.src, 200)
+        && d.lic in ['own', 'cc0', 'by', 'bysa', 'perm'] && memeImgOk(d) && d.at == request.time && d.st == 'p';
+    }
+    match /memeSubs/{id} {
+      allow create: if verified() && notBanned() && memeId(id) && memeSubOk(request.resource.data) && quotaOk(id, 'up', 'rp', 'lu', 'lr', 5, 60);
+      allow read: if (signedIn() && resource.data.u == request.auth.uid) || isAdmin();
+      // der Admin entscheidet: angenommen (a) oder abgelehnt (r), mit Grund; die Bilddaten dürfen dabei weg
+      allow update: if isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['st', 'why', 'rv', 'd'])
+        && request.resource.data.st in ['p', 'a', 'r'] && str(request.resource.data.get('why', ''), 200) && str(request.resource.data.d, 970000);
+      // zurückziehen, solange noch nicht entschieden
+      allow delete: if isAdmin() || (signedIn() && resource.data.u == request.auth.uid && resource.data.st == 'p');
+    }
+    function memeTplOk(d) {
+      return d.keys().hasOnly(['n', 'c', 'mime', 'w', 'h', 'fr', 'sz', 'd', 'src', 'lic', 'by', 'at', 'on', 'v'])
+        && memeName(d.n) && memeCatsOk(d.c) && memeImgOk(d) && str(d.get('src', ''), 200) && d.get('lic', 'own') in ['own', 'cc0', 'by', 'bysa', 'perm']
+        && str(d.get('by', ''), 18) && d.on is bool && int(d.get('v', 1), 1, 1000000);
+    }
+    match /memeTpl/{id} {
+      allow read: if true;
+      allow create, update: if isAdmin() && memeId(id) && memeTplOk(request.resource.data);
+      allow delete: if isAdmin();
+    }
+    // Verzeichnis der angenommenen Vorlagen (ohne Bilddaten) und Änderungen an der mitgelieferten Sammlung
+    match /memeIdx/{doc} {
+      allow read: if true;
+      allow write: if isAdmin() && doc == 'all';
+    }
+    match /memeCfg/{doc} {
+      allow read: if true;
+      allow write: if isAdmin() && doc == 'catalog';
+    }
+    // Bekannte Templates (fremdes Material ohne freie Lizenz): nur Admins lesen und schreiben sie. Im Spiel
+    // gibt sie nur ein Admin als Host einer privaten Lobby an die Mitspieler weiter (Realtime Database
+    // ma/<code>/xi, nur für Mitglieder lesbar, mit der Partie gelöscht). Öffentlich ist davon nichts.
+    function memeExtOk(d) {
+      return d.keys().hasOnly(['n', 'c', 'mime', 'w', 'h', 'fr', 'sz', 'd', 'src', 'at', 'on', 'v'])
+        && memeName(d.n) && memeCatsOk(d.c) && memeImgOk(d) && str(d.get('src', ''), 200) && d.on is bool && int(d.get('v', 1), 1, 1000000);
+    }
+    match /memeExt/{id} {
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin() && memeId(id) && memeExtOk(request.resource.data);
+    }
+    match /memeExtIdx/{doc} {
+      allow read: if isAdmin();
+      allow write: if isAdmin() && doc == 'all';
+    }
+    // Meldungen: das gemeldete Meme als Vorlage + Texte (kein Bild), höchstens 31 Tage aufbewahrt
+    function reportOk(d) {
+      return d.keys().hasOnly(['u', 'k', 'why', 'txt', 'room', 'rk', 'seat', 'nm', 'spec', 'tpl', 'at', 'exp'])
+        && d.u == request.auth.uid && d.k in ['meme', 'player', 'tpl']
+        && d.why in ['offensive', 'sexual', 'violence', 'hate', 'spam', 'cheat', 'copyright', 'other']
+        && str(d.get('txt', ''), 300) && str(d.get('room', ''), 6) && str(d.get('rk', ''), 3) && str(d.get('seat', ''), 2)
+        && str(d.get('nm', ''), 18) && str(d.get('spec', ''), 8000) && str(d.get('tpl', ''), 40)
+        && d.at == request.time && d.exp is timestamp && d.exp > request.time && d.exp <= request.time + duration.value(31, 'd');
+    }
+    match /memeReports/{id} {
+      allow create: if signedIn() && notBanned() && memeId(id) && reportOk(request.resource.data) && quotaOk(id, 'rp', 'up', 'lr', 'lu', 20, 10);
+      allow read, delete: if isAdmin();
+      allow update: if false;
+    }
+    match /memeQuota/{uid} {
+      allow read: if own(uid) || isAdmin();
+      allow create, update: if own(uid) && request.resource.data.keys().hasOnly(['day', 'up', 'rp', 'lu', 'lr', 'last'])
+        && request.resource.data.last is string && memeId(request.resource.data.last)
+        && ((existsAfter(/databases/$(database)/documents/memeSubs/$(request.resource.data.last)) && !exists(/databases/$(database)/documents/memeSubs/$(request.resource.data.last)))
+          || (existsAfter(/databases/$(database)/documents/memeReports/$(request.resource.data.last)) && !exists(/databases/$(database)/documents/memeReports/$(request.resource.data.last))));
+      allow delete: if isAdmin();
     }
 
     // ---------- alte Bestenliste (vor dem Umbau) ----------

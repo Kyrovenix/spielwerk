@@ -5,7 +5,7 @@
   "description": "Spielwerk: Browserspiele. Die Dateien laufen direkt im Browser; dieses package.json sorgt nur dafuer, dass Node die .js-Dateien in tests/ und server/ als ES-Module laedt.",
   "scripts": {
     "test": "node tests/wabbelball.test.mjs && node tests/wabbelball-systems.test.mjs && node tests/wabbelball-net.test.mjs && node tests/wabbelball-online-sim.test.mjs",
-    "test:all": "node tests/aircraft.test.mjs && node tests/bridge.test.mjs && node tests/flaggen.test.mjs && node tests/pinball.test.mjs && node tests/rope.test.mjs && node tests/overdrive-net.test.mjs && node tests/site.test.mjs && node tests/wabbelball.test.mjs && node tests/wabbelball-systems.test.mjs && node tests/wabbelball-net.test.mjs && node tests/wabbelball-online-sim.test.mjs && node tests/wabbelball-server.test.mjs",
+    "test:all": "node tests/aircraft.test.mjs && node tests/bridge.test.mjs && node tests/flaggen.test.mjs && node tests/pinball.test.mjs && node tests/rope.test.mjs && node tests/overdrive-net.test.mjs && node tests/site.test.mjs && node tests/memearea.test.mjs && node tests/wabbelball.test.mjs && node tests/wabbelball-systems.test.mjs && node tests/wabbelball-net.test.mjs && node tests/wabbelball-online-sim.test.mjs && node tests/wabbelball-server.test.mjs",
     "test:rules": "cd tests/rules && npm test",
     "check:csp": "node tools/csp-hash.mjs",
     "wabbelball-server": "node server/wabbelball/server.mjs"

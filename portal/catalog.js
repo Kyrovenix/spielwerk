@@ -2,6 +2,31 @@
 // `hook` is the one-line pitch on cards and in the search, `tagline` the longer one on the stage.
 export const GAMES = [
   {
+    id: 'memearea',
+    title: 'Meme Area',
+    hook: 'Online-Partyspiel: Vorlage schnappen, Text drauf, die Runde zum Lachen bringen.',
+    genre: 'Party',
+    isNew: true,
+    tall: true,
+    noBoard: true, // no leaderboard: points count within one game only
+    playHint: 'Maus, Tastatur oder Touch. 2 bis 16 Spieler online, öffentlich oder privat mit Code.',
+    tagline: 'Jede Runde eine zufällige Vorlage: Texte drauf, verschieben, drehen, einfärben, dann stimmen alle ab. Pfeil hoch, Pfeil runter, und am Ende gewinnt, wer die Runde am meisten zum Lachen bringt.',
+    tags: ['Party', 'Mehrspieler', 'Online', 'Memes', 'Kreativ', 'GIF', 'Touch'],
+    accent: '#c6ff3a',
+    desc: [
+      'Spiel in einer öffentlichen Lobby mit anderen oder mach eine private auf und schick deinen Freunden den Code oder den Einladungslink. 2 bis 16 Spieler, auf Wunsch mit Zuschauern. Jede Runde bekommt jeder eine zufällige Vorlage, gefällt sie nicht, gibt es einen Reroll.',
+      'Im Editor setzt du beliebig viele Texte: frei verschieben, drehen und skalieren, mit der Maus oder mit zwei Fingern, zwölf Schriften, Farben, Umrandung, Schatten, Deckkraft, Rückgängig und Vorschau. Animierte Vorlagen laufen im Editor weiter, und das fertige Meme lässt sich als PNG oder als animiertes GIF speichern.',
+      'Dann kommen alle Memes nacheinander: Pfeil hoch +1000, neutral, Pfeil runter −1000. Mit dem Meme Buddy wettest du einmal pro Runde auf ein fremdes Meme und bekommst die Hälfte seiner Punkte. Spielmodi: Normal, Same Meme, Speed Meme, GIF Battle und No Reroll.',
+    ],
+    facts: [['Genre', 'Online-Partyspiel'], ['Spieler', '2 bis 16, dazu bis zu 8 Zuschauer'], ['Modi', 'Normal, Same Meme, Speed Meme, GIF Battle, No Reroll'], ['Vorlagen', 'Echte Fotos und Kunstwerke mit freier Lizenz, auch animiert, dazu Vorlagen der Community nach Prüfung'], ['Sprachen', 'Deutsch und Englisch'], ['Speichert', 'Einstellungen und Statistik im Browser; fertige Memes werden nicht gespeichert']],
+    controls: {
+      kb: [['Text', 'Text hinzufügen, dann tippen'], ['Ziehen', 'Text verschieben, Ecke: drehen und skalieren'], ['Mausrad', 'Text grösser oder kleiner, mit Shift drehen'], ['Strg+Z · Strg+Y', 'rückgängig, wiederholen'], ['Pfeiltasten', 'Text verschieben'], ['Abstimmen: ↑ · ↓ · →', 'gefällt mir, nicht, neutral'], ['B', 'Meme Buddy'], ['Esc', 'Fenster schliessen']],
+      touch: [['Antippen', 'Text auswählen, nochmals tippen zum Schreiben'], ['Ziehen', 'verschieben'], ['Zwei Finger', 'skalieren und drehen'], ['Grüne Ecke', 'drehen und skalieren'], ['Pfeile unten', 'abstimmen']],
+    },
+    images: { hero: 'img/memearea-hero.jpg', frames: ['img/memearea-1.jpg', 'img/memearea-2.jpg', 'img/memearea-3.jpg'] },
+    load: () => import('../games/memearea/main.js'),
+  },
+  {
     id: 'wabbelball',
     title: 'Wabbelball',
     hook: 'Strand-Volleyball mit wabbeligen Figuren: gegen den Computer, zu zweit oder online.',
