@@ -76,12 +76,15 @@ export const T = {
 
   results: {
     title: 'Ergebnis', win: 'Sieg!', lose: 'Niederlage', draw: 'Match beendet', winner: (n) => `${n} gewinnt`, again: 'Revanche', menu: 'Zum Menü', replay: 'Wiederholung ansehen', saveReplay: 'Wiederholung speichern', saved: 'Gespeichert',
+    // the other player left the online match
+    forfeitWin: 'Du hast gewonnen!', forfeitLeft: 'Dein Gegner hat das Match verlassen.', forfeitLost: 'Dein Gegner hat die Verbindung verloren und ist nicht zurückgekommen.',
+    forfeitNote: 'Die Erfahrung für den Sieg zählt so weit, wie das Match gespielt wurde.', searchNew: 'Neuen Gegner suchen', playAgain: 'Erneut spielen', mainMenu: 'Hauptmenü',
     xp: 'Erfahrung', levelUp: (n) => `Stufe ${n} erreicht!`, unlocked: 'Freigeschaltet', achievements: 'Erfolge', stats: 'Match-Statistik',
     rows: {
       points: 'Punkte', hits: 'Ballberührungen', smashes: 'Schmetterbälle', blocks: 'Blocks', aces: 'Asse', servePoints: 'Punkte bei eigenem Aufschlag', sideouts: 'Aufschlag zurückgeholt', faultsGround: 'Bälle im eigenen Sand', faultsTouches: 'Berührungsfehler', jumps: 'Sprünge', bestStreak: 'Längste Punkteserie',
     },
     match: { longestRally: 'Längster Ballwechsel', rallies: 'Ballwechsel', duration: 'Dauer', maxBall: 'Schnellster Ball', setScores: 'Sätze' },
-    xpLines: { base: 'Gespielt', points: 'Eigene Punkte', win: 'Sieg', level: 'Gegnerstärke', rally: 'Lange Ballwechsel', first: 'Erstes Match des Tages', training: 'Übung', online: 'Online-Match', local: 'Lokales Match (geteilt)' },
+    xpLines: { base: 'Gespielt', points: 'Eigene Punkte', win: 'Sieg', forfeitWin: 'Sieg (Gegner hat verlassen)', level: 'Gegnerstärke', rally: 'Lange Ballwechsel', first: 'Erstes Match des Tages', training: 'Übung', online: 'Online-Match', local: 'Lokales Match (geteilt)' },
   },
 
   single: {
@@ -194,10 +197,16 @@ export const T = {
     title: 'Online', create: 'Privaten Raum erstellen', join: 'Raum beitreten', code: 'Raumcode', codeHint: 'Sechs Zeichen, zum Beispiel K7M2QX', search: 'Gegner suchen', cancelSearch: 'Suche abbrechen',
     searching: 'Suche nach einem Gegner …', found: (n) => `Gegner gefunden: ${n}`, waiting: 'Warte auf den zweiten Spieler …', shareCode: 'Gib diesen Code an deinen Mitspieler weiter:',
     ready: 'Bereit', notReady: 'Nicht bereit', start: 'Match starten', leave: 'Raum verlassen', host: 'Gastgeber', guest: 'Gast', you: 'Du',
-    ping: (ms) => `Ping ${ms} ms`, quality: { good: 'Gute Verbindung', ok: 'Verbindung in Ordnung', bad: 'Schwache Verbindung' },
+    ping: (ms) => `Ping ${ms} ms`, quality: { good: 'Gute Verbindung', ok: 'Verbindung in Ordnung', bad: 'Schwache Verbindung', jitter: 'schwankend', late: 'verzögert' },
+    // the other player is gone or silent: shown with a countdown (net/room.js, watch)
+    waitFor: (why, name, s) => (why === 'self' ? `Deine Verbindung ist unterbrochen. Neuer Versuch … ${s} s`
+      : why === 'away' ? `${name} hat das Spiel kurz verlassen (anderer Tab). Warte ${s} s …`
+        : why === 'gone' ? `${name} ist nicht mehr im Raum. Warte ${s} s auf die Rückkehr …`
+          : `Verbindung zu ${name} unterbrochen. Warte ${s} s …`),
+    leaveConfirm: 'Wenn du das laufende Match jetzt verlässt, zählt es als Niederlage, und dein Gegner gewinnt.', leaveOk: 'Match verlassen',
     statusNoNet: 'Online-Spiel ist hier nicht verfügbar.',
     needSignIn: 'Für Online-Spiel braucht es eine Verbindung zu Spielwerk.',
-    platformNote: 'Online-Matches laufen über die Spielwerk-Seite: Der Gastgeber berechnet das Spiel, der Mitspieler sendet seine Eingaben. Mitspielen kann jeder, der Spielwerk öffnet, auch ohne Konto.',
+    platformNote: 'Online-Matches laufen über die Spielwerk-Seite: Beide Spieler rechnen das Match mit und tauschen nur ihre Tasten aus, der Gastgeber gibt den Takt vor. Mitspielen kann jeder, der Spielwerk öffnet, auch ohne Konto.',
     // why online is off (net/room.js, reason): this browser not signed in, no connection, no online service set up
     off: {
       access: {
@@ -234,10 +243,11 @@ export const T = {
       cheat: 'Ungültige Daten vom Mitspieler wurden verworfen.',
       banned: 'Du bist gerade gesperrt und kannst nicht online spielen.',
       unverified: 'Das Ergebnis des Gastgebers stimmt nicht mit dem Spielverlauf überein. Es wird nicht gewertet.',
+      lostSelf: 'Deine Verbindung kam nicht rechtzeitig zurück.',
       send: (code) => `Deine Daten kamen nicht im Raum an (${code}). Lade die Seite neu und versuch es nochmals.`,
     },
-    winLeave: 'Wenn du das Match jetzt verlässt, wird es abgebrochen. Abgebrochene Online-Matches werden für niemanden gewertet.',
-    abandonedNote: 'Abgebrochene Online-Matches werden nicht gewertet.',
+    winLeave: 'Wenn du das laufende Match jetzt verlässt, zählt es als Niederlage, und dein Gegner gewinnt.',
+    abandonedNote: 'Das Match wird für niemanden gewertet.',
     abandoned: 'Match abgebrochen.', pause: 'Online gibt es keine Pause. Das Menü ist offen, das Match läuft weiter.',
     rematch: 'Revanche anfragen', rematchAsked: 'Revanche angefragt …', rematchOffer: (n) => `${n} möchte eine Revanche.`,
     players: 'Spieler im Raum', lobbyEmpty: 'Gerade sucht niemand sonst. Lass die Suche laufen oder erstelle einen privaten Raum und teile den Code.',

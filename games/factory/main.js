@@ -17,6 +17,7 @@ import { css as CSS, html as HTML, esc, fmt, fmtK, fmtKw, fmtDur, ICON } from '.
 import { Sound } from './audio.js';
 import * as Save from './save.js';
 import { lb, profile } from '../../shared/net.js';
+import { useTheme } from '../../shared/ui/theme.js';
 
 const DEF = { quality: null, vol: 0.7, amb: 0.5, dayNight: true, autosave: 60, showFps: false, camSpeed: 1, tutorialDone: false, tutStep: -1, lastMode: 'tycoon', buildMin: false, goalsMin: false };
 const H = MAP / 2;
@@ -60,6 +61,8 @@ export function mount(root, ctx = {}) {
   style.textContent = CSS;
   document.head.appendChild(style);
   root.classList.add('ft');
+  // Spielwerk's shared game look (shared/ui/theme.js) with this game's own accent colour
+  const theme = useTheme(root, { accent: '#ffd23a', accentInk: '#201800' });
   root.innerHTML = HTML;
   const $ = (id) => root.querySelector('#' + id);
   const on = (el, t, f, o = {}) => el.addEventListener(t, f, { ...o, signal });
@@ -774,6 +777,7 @@ export function mount(root, ctx = {}) {
 
   return {
     unmount() {
+      theme.release();
       writeSave();
       alive = false;
       cancelAnimationFrame(raf);

@@ -3,7 +3,7 @@
 Abgeleitet aus dem Entwicklungsauftrag «Blobby Volley – Modern 2.5D Edition».
 Legende: `[ ]` offen · `[~]` in Arbeit · `[x]` umgesetzt, integriert, geprüft · `[!]` umgesetzt mit dokumentierter Einschränkung.
 Ein Punkt ist erst abgehakt, wenn er läuft, in Spielwerk eingebunden und geprüft ist. Nachweise:
-**T1** `tests/wabbelball.test.mjs` (25 Tests) · **T2** `tests/wabbelball-systems.test.mjs` (16) · **T3** `tests/wabbelball-net.test.mjs` (19) · **T4** `tests/wabbelball-online-sim.test.mjs` (3)
+**T1** `tests/wabbelball.test.mjs` (25 Tests) · **T2** `tests/wabbelball-systems.test.mjs` (16) · **T3** `tests/wabbelball-net.test.mjs` (22) · **T4** `tests/wabbelball-online-sim.test.mjs` (3)
 · **B** Prüfung im Browser (lokaler Testserver, Spielwerk-Portal und Testseite, Skripte und Bildschirmfotos) · **D** Dokumentation.
 
 Hinweis zum Namen: Das Spiel heisst **Wabbelball**. Spielgefühl, Regeln und Physikwerte orientieren sich an Blobby Volley 2;
@@ -97,14 +97,15 @@ Name, Figuren, Grafik, Klänge und Code sind eigenständig (siehe `docs/wabbelba
 - [x] H3 Gegnersuche: suchen, abbrechen, finden, Status, Start; verlassener Gegner wird gemeldet – T3
 - [x] H4 Keine erfundenen Spielerzahlen (nur echte Suchende), kein Chat
 - [x] H5 Autorität (Gastgeber bzw. Server) vergibt Punkte, nimmt nur Tasten an – T3
-- [x] H6 Tasten mit Folgenummer und Schritt, Vorhersage, Abgleich; in Spielwerk-Räumen Tastenprotokoll mit Fingerabdruck statt Snapshots (93,8 % der eigenen Positionen exakt bei 50 ms) – T3
-- [x] H6b Flüssig auch bei schwankender Verbindung: gleitender Takt statt Anhalten, Vorsprung nach gemessener Ankunft, Korrekturen laufen weich aus, verspätete Tasten behalten ihre Abstände; etwa 20 MB pro Stunde – T3, T4
+- [x] H6 Tasten mit Folgenummer und Schritt, Vorhersage, Abgleich; in Spielwerk-Räumen seit Raumprotokoll 3 (2026-12-16) Rollback auf beiden Seiten mit Eingabeverzögerung 1–3 Schritte und Fingerabdruck alle 16 Schritte (`net/peer.js`) – T3, T4
+- [x] H6b Flüssig auch bei schwankender Verbindung: gemeinsamer Takt, Warten erst nach 1 s ohne Tasten, Korrekturen laufen weich aus; Gast und Gastgeber gleich behandelt (Messung `tests/wabbelball-netbench.mjs`: fremde Figur beim Gast im Mittel 62 → 11 Einheiten); 25–40 MB pro Stunde – T3, T4
 - [x] H7 Ping und Verbindungsqualität im HUD – B
-- [x] H8 Abbruch, Rückkehr (20 s), Raum voll, unbekannter Code, falsche Version, Gegner weg – deutsche Meldungen – T3
+- [x] H8 Abbruch, Rückkehr (15 s mit Countdown), Raum voll, unbekannter Code, falsche Version, Gegner weg – deutsche Meldungen – T3
+- [x] H8b Gegner verlässt absichtlich (Menü, Tab schliessen): sofort «Du hast gewonnen! Dein Gegner hat das Match verlassen.» mit Neuen Gegner suchen / Erneut spielen / Hauptmenü; Sieg nur einmal, Erfahrung anteilig; eigene Verbindung weg: keine Wertung – T3, B
 - [x] H9 Ratenlimit, Grössenlimit, Prüfung jeder Nachricht, zufällige Tokens, keine Geheimnisse im Frontend – T3
 - [x] H10 Eigener Node-Server ohne Abhängigkeiten mit Anleitung, Umgebungsvariablen, nginx/systemd/Docker – T3, D
 - [x] H11 Echter Status im Spiel; Einzel- und lokales Spiel brauchen kein Netz
-- [!] H12 Server-Ende-zu-Ende lokal und Spielwerk-Räume mit Ersatz-Raum getestet; ein Live-Test mit zwei angemeldeten Personen ist nicht automatisch möglich
+- [!] H12 Server-Ende-zu-Ende lokal und Spielwerk-Räume mit Ersatz-Raum getestet; zusätzlich zwei Browser-Instanzen gegen die lokalen Firebase-Emulatoren (Match, Verlassen, Tab schliessen, Revanche); ein Live-Test mit zwei Personen über das Internet ist nicht automatisch möglich
 - [ ] H13 Eigener Server öffentlich in Betrieb – **offen**: externe Voraussetzung (Rechner, Domain, TLS). Bis dahin läuft Online in Spielwerk über die Raum-Funktion der Seite
 
 ## I. Steuerung (Abschnitte 16–18)

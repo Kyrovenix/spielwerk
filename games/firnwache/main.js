@@ -18,6 +18,7 @@ import { Supply } from './supply.js';
 import { Radar } from './radar.js';
 import { fwDaily } from './daily.js';
 import { lb, profile } from '../../shared/net.js';
+import { useTheme } from '../../shared/ui/theme.js';
 
 export const QUALITY = {
   low: { label: 'Niedrig', desc: 'Ohne Schatten, weniger Partikel, geringere Auflösung. Für Laptops und Tablets.', low: true, shadows: false, shadowSize: 0, pr: 0.75, maxPr: 1, bloom: false, particles: 500, terrain: 70, snow: 300, aniso: 2 },
@@ -57,6 +58,8 @@ export function mount(root, ctx = {}) {
   style.textContent = CSS;
   document.head.appendChild(style);
   root.classList.add('fw');
+  // Spielwerk's shared game look (shared/ui/theme.js) with this game's own accent colour
+  const theme = useTheme(root, { accent: '#ff6b2c', accentInk: '#1f0b00' });
   root.innerHTML = HTML;
   const $ = (id) => root.querySelector('#' + id);
   const later = (fn, ms) => setTimeout(() => { if (alive) fn(); }, ms);
@@ -1464,6 +1467,7 @@ export function mount(root, ctx = {}) {
 
   return {
     unmount() {
+      theme.release();
       alive = false;
       cancelAnimationFrame(raf);
       ac.abort();

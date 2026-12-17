@@ -24,6 +24,7 @@ import { h, clear } from '../ui/dom.js';
 import { SCREENS } from '../ui/screens.js';
 import { lb, profile } from '../../../shared/net.js';
 import { cleanName } from '../save/store.js';
+import { AutoQuality } from '../../../shared/perf.js';
 
 const PARTICLES = [0, 0.5, 1, 1.5];
 const QORDER = ['low', 'medium', 'high', 'ultra'];
@@ -67,6 +68,13 @@ export class App {
     this.paused = false;
     this.autoQ = this.initialQuality();
     this.perf = { dt: 0, work: 0, n: 0, lowered: false };
+    // automatic quality (shared/perf.js): measured only during a match, after a settling time,
+    // over several seconds; one step at a time; never when the player chose a quality
+    this.autoQuality = new AutoQuality({
+      levels: QORDER, level: this.autoQ, enabled: () => this.settings.quality === 'auto',
+      apply: (q) => { this.autoQ = q; this.applySettings(); },
+      onChange: (q, dir) => { if (dir < 0 && !this.perf.lowered) { this.perf.lowered = true; this.toast(T.toasts.lowPerf); } },
+    });
     this.sawTouch = false;
 
     this.input.gameKeys = () => (this.state === 'match' || this.state === 'training' || this.state === 'online') && !this.paused && !this.stack.length && !this.modal;
@@ -81,7 +89,13 @@ export class App {
     this.el.addEventListener('pointerdown', unlock, sig);
     this.el.addEventListener('keydown', unlock, sig);
     addEventListener('keydown', (e) => { if (this.ctx.isActive()) unlock(e); }, sig);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.autoPause(); }, sig);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.autoPause();
+      // online: the other player sees "away" and waits instead of thinking the connection broke
+      if (this.state === 'online') this.net?.setAway?.(document.hidden);
+    }, sig);
+    // the page is being closed during an online match: tell the other player (best effort)
+    addEventListener('pagehide', () => { if (this.state === 'online') this.net?.byeNow?.(); }, sig);
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(this.el);
     this.store.on((what) => { if (what === 'saveError') this.toast(T.settings.saveError); });
@@ -173,8 +187,11 @@ export class App {
         if (this.ses) this.hud.update();
       }
       this.net?.frame?.(dt);
-      if (this.state === 'online' && this.net && (this.netTick = (this.netTick || 0) + 1) % 30 === 0) this.hud.setNet(this.net.quality());
-      else if (this.state !== 'online' && this.netTick) { this.netTick = 0; this.hud.setNet(null); }
+      if (this.state === 'online' && this.net && (this.netTick = (this.netTick || 0) + 1) % 30 === 0) {
+        this.hud.setNet(this.net.quality());
+        if (this.settings.fps) this.hud.setDiag(this.net.diagnostics?.());
+      }
+      else if (this.state !== 'online' && this.netTick) { this.netTick = 0; this.hud.setNet(null); this.hud.setDiag(null); }
       this.screen?.api?.frame?.(dt);
     } catch (err) {
       console.error(err);
@@ -183,21 +200,16 @@ export class App {
     this.monitor(dt, performance.now() - t0);
   }
 
-  // automatic quality: lower it when frames take too long (only with "Automatisch")
+  // frame rate display, and the automatic quality (only with "Automatisch", only while playing)
   monitor(dt, work) {
     const p = this.perf;
     p.dt += dt; p.work += work; p.n++;
+    const playing = (this.state === 'match' || this.state === 'training' || this.state === 'online') && !!this.ses && !this.ses.paused && !this.stack.length;
+    this.autoQuality.frame(dt, { playing, workMs: work });
     if (p.n < 90) return;
     const adt = p.dt / p.n, aw = p.work / p.n;
     if (this.settings.fps) this.hud.setFps(`${Math.round(1 / Math.max(1e-3, adt))} fps · ${aw.toFixed(1)} ms · ${this.r.quality}`);
     p.dt = 0; p.work = 0; p.n = 0;
-    if (this.settings.quality !== 'auto' || document.hidden) return;
-    const i = QORDER.indexOf(this.autoQ);
-    if (adt > 0.026 && (aw > 5 || adt > 0.045) && i > 0) {
-      this.autoQ = QORDER[i - 1];
-      this.applySettings();
-      if (!p.lowered) { p.lowered = true; this.toast(T.toasts.lowPerf); }
-    }
   }
 
   recover() {
@@ -429,7 +441,7 @@ export class App {
   }
 
   // profile, experience, achievements and the replay of a finished match (local or online)
-  async recordResult({ sum, winner, replay, ses, abandoned = false }) {
+  async recordResult({ sum, winner, replay, ses, abandoned = false, forfeit = null }) {
     const st = this.setup, p = this.data;
     const me = st.kind === 'local' ? 0 : st.me, opp = 1 - me;
     const won = winner === me;
@@ -442,7 +454,7 @@ export class App {
     if (st.kind === 'local') S.local++;
     else {
       if (won) { S.wins++; S.streak++; S.bestStreak = Math.max(S.bestStreak, S.streak); } else { S.losses++; S.streak = 0; }
-      if (won && sum.side[opp].points === 0) S.perfect++;
+      if (won && sum.side[opp].points === 0 && !forfeit) S.perfect++;
     }
     S.points += my.points; S.against += sum.side[opp].points; S.hits += my.hits; S.smashes += my.smashes; S.blocks += my.blocks; S.aces += my.aces; S.jumps += my.jumps;
     S.seconds += sum.seconds;
@@ -458,12 +470,18 @@ export class App {
       longestRally: sum.longestRally, firstToday, smashes: my.smashes, blocks: my.blocks, aces: my.aces, comeback: sum.comeback[me], savedMatchBall: this.matchFlags.oppMatchBall, map: st.map,
     };
     const xp = matchXp(r);
+    if (forfeit) {
+      // a win because the other player left: the win bonus counts as far as the match got
+      const L = T.results.xpLines;
+      xp.lines = xp.lines.map(([k, v]) => (k.startsWith(L.win) ? [L.forfeitWin, Math.round(v * forfeit.progress)] : [k, v]));
+      xp.total = xp.lines.reduce((a, l) => a + l[1], 0);
+    }
     p.progress.xp += xp.total;
     const lvAfter = levelInfo(p.progress.xp).level;
     const achievements = checkAchievements(p, r);
     const unlocks = newlyUnlocked(before, unlockedSet(p));
     if (st.kind === 'online') { S.online.m++; if (won) S.online.w++; else S.online.l++; }
-    this.store.addHistory({ date: Date.now(), kind: st.kind, mode: st.modeId, opp: st.players[opp].name, level: aiLevel, score: [sum.score[me], sum.score[opp]], sets: [sum.sets[me], sum.sets[opp]], won, side: me, map: st.map });
+    this.store.addHistory({ date: Date.now(), kind: st.kind, mode: st.modeId, opp: st.players[opp].name, level: aiLevel, score: [sum.score[me], sum.score[opp]], sets: [sum.sets[me], sum.sets[opp]], won, side: me, map: st.map, ...(forfeit ? { forfeit: 'opp' } : {}) });
     this.store.save(true);
     this.submitBoard();
     // the replay is kept automatically (the newest few) and can be marked as favourite
@@ -471,7 +489,7 @@ export class App {
       const res = await this.db.put(replay);
       if (!res.ok) this.toast(T.replays.storeFull);
     }
-    this.lastResult = { sum, me, won, xp, lvBefore, lvAfter, achievements, unlocks, replay, setup: st, local: st.kind === 'local', online: st.kind === 'online', abandoned, names: [st.players[0].name, st.players[1].name] };
+    this.lastResult = { sum, me, won, xp, lvBefore, lvAfter, achievements, unlocks, replay, setup: st, local: st.kind === 'local', online: st.kind === 'online', abandoned, forfeit, names: [st.players[0].name, st.players[1].name] };
     for (const a of achievements) this.later(() => { this.audio.play('achievement'); this.toast(T.toasts.achievement(a.name), { gold: true }); }, 900);
     if (lvAfter > lvBefore) this.later(() => this.audio.play('levelup'), 400);
     if (!ses || this.ses === ses) { this.stack = []; this.go('results', this.lastResult); }
@@ -514,12 +532,49 @@ export class App {
     this.later(() => { if (this.ses === ses) this.recordResult({ sum, winner, replay, ses }); }, 2600);
   }
 
-  // the other player left for good: an abandoned online match is a friendly game, it counts for
-  // nobody (no win, no experience), so leaving can not be used to hand out wins
+  // our own connection broke and did not come back in time: the match counts for nobody
   abandonOnline(text) {
     if (this.state !== 'online' || !this.ses) return;
     this.toast(`${text} ${T.online.abandonedNote}`, { ms: 6000 });
     this.toMenu();
+  }
+
+  // The other player left the running match (on purpose, or did not come back in time): the one who
+  // stayed wins. Counted once (the net layer finishes a match only once). The win counts fully only
+  // for a match that was really played: the win bonus grows with the points reached, so leaving at
+  // once can not be used to hand out cheap wins.
+  forfeitOnline({ why, sum, winner, replay }) {
+    if (this.state !== 'online' || !this.ses) return;
+    const ses = this.ses;
+    const st = this.setup;
+    const target = st?.rules?.points || 15;
+    const progress = Math.max(0.25, Math.min(1, Math.max(sum.score[0], sum.score[1], ...(sum.setScores || []).flat()) / target + (sum.sets[0] + sum.sets[1]) * 0.5));
+    this.audio.play('matchWin', {});
+    this.recordResult({ sum: { ...sum, winner }, winner, replay, ses, forfeit: { why, progress } });
+  }
+
+  // leaving a running online match on purpose: it counts as a loss (the other player wins)
+  async quitOnline() {
+    if (this.state !== 'online' || !this.ses || !this.net) return;
+    if (this.net.finished) { this.toMenu(); return; }
+    const ok = await this.confirm({ title: T.pause.quit, text: T.online.leaveConfirm, ok: T.online.leaveOk, danger: true });
+    if (!ok || this.state !== 'online') return;
+    if (this.net.finished) { this.toMenu(); return; }
+    this.recordForfeitLoss();
+    this.toMenu();
+  }
+
+  recordForfeitLoss() {
+    const st = this.setup, p = this.data;
+    if (!st || st.kind !== 'online') return;
+    const S = p.stats;
+    S.matches++; S.losses++; S.streak = 0; S.online.m++; S.online.l++;
+    const md = S.modes[st.modeId];
+    if (md) { md.m++; md.l++; }
+    const opp = 1 - st.me;
+    const sc = this.ses?.m?.s;
+    this.store.addHistory({ date: Date.now(), kind: 'online', mode: st.modeId, opp: st.players[opp].name, level: '', score: sc ? [sc.score[st.me], sc.score[opp]] : [0, 0], sets: sc ? [sc.sets[st.me], sc.sets[opp]] : [0, 0], won: false, side: st.me, map: st.map, forfeit: 'self' });
+    this.store.save(true);
   }
 
   // connection message in the HUD ('' hides it)
@@ -527,6 +582,18 @@ export class App {
     if (text === this.netShown) return;
     this.netShown = text;
     if (text) this.hud.showMsg(text, '', 0); else this.hud.hideMsg();
+  }
+
+  // after the other player left: 'room' plays again (same room if it is still open, otherwise a new
+  // private room with a new code), 'search' looks for a new opponent
+  onlineAgain(how) {
+    const net = this.net;
+    this.endSession(); this.state = 'menu'; this.startDemo(); this.stack = [];
+    this.go('main'); this.go('online');
+    if (!net) return;
+    if (how === 'search') { net.backToRoom?.(); net.search?.(); return; }
+    if (net.lobby && net.role === 'host') net.backToRoom?.();
+    else { net.backToRoom?.(); net.create?.(); }
   }
 
   rematch() {

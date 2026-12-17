@@ -359,7 +359,9 @@ await test('Spielwerk-Raum: Code erstellen, beitreten, bereit, Start, Tastenprot
   const before = new Map([...hub.sent].map(([k, v]) => [k, [...v]]));
   let t0 = vnow, hf, gf;
   try {
-    for (let i = 0; i < 75 * 300 && !hd.m.over; i++) {
+    // both keep running after the end (as in the browser) until both have counted the result
+    const done = () => eh.some((e) => e[0] === 'finish') && eg.some((e) => e[0] === 'finish');
+    for (let i = 0; i < 75 * 300 && !done(); i++) {
       vnow += 1000 / 75;
       hd.step();
       host.frame();
@@ -368,7 +370,6 @@ await test('Spielwerk-Raum: Code erstellen, beitreten, bereit, Start, Tastenprot
       if (i % 3 === 0) await wait(0);
     }
     const secs = (vnow - t0) / 1000;
-    for (let i = 0; i < 20; i++) { vnow += 100; host.frame(); await wait(10); guest.frame(); }
     ok(hd.m.over, 'Match zu Ende');
     ok(eh.some((e) => e[0] === 'finish') && eg.some((e) => e[0] === 'finish'), 'beide haben das Ergebnis');
     hf = eh.find((e) => e[0] === 'finish')[1]; gf = eg.find((e) => e[0] === 'finish')[1];
@@ -376,10 +377,94 @@ await test('Spielwerk-Raum: Code erstellen, beitreten, bereit, Start, Tastenprot
     ok(guest.client.mismatches === 0, 'Fingerabdrücke immer gleich');
     // data: per second and per player (each update is downloaded by the other player)
     const rate = [...hub.sent].map(([k, v]) => { const b = before.get(k) || [0, 0]; return [(v[0] - b[0]) / secs, (v[1] - b[1]) / secs]; });
-    for (const [n, chars] of rate) ok(n < 14 && chars < 3500, `zu viele Updates: ${n.toFixed(1)} pro Sekunde, ${chars.toFixed(0)} Zeichen pro Sekunde`);
+    // Protokoll 3: beide schicken jeden Tastenwechsel sofort (höchstens alle 20 ms), sonst alle 150 ms.
+    // Die KI wechselt ihre Tasten sehr oft; Menschen kommen auf etwa 12 Updates pro Sekunde.
+    for (const [n, chars] of rate) ok(n < 24 && chars < 4500, `zu viele Updates: ${n.toFixed(1)} pro Sekunde, ${chars.toFixed(0)} Zeichen pro Sekunde`);
     await host.leave(); await guest.leave();
     return `Ergebnis ${hf}, Updates pro Sekunde ${rate.map((x) => `${x[0].toFixed(1)} (${x[1].toFixed(0)} Zeichen)`).join(' / ')}`;
   } finally { setClock(realPerf); }
+});
+
+// a match between two RoomNets on a clock of its own; returns what both apps saw
+async function playUntil(hub, { steps = 75 * 6, after } = {}) {
+  globalThis.window = { spielwerk: hub };
+  const { RoomNet } = await import(W + 'net/room.js');
+  const eh = [], eg = [];
+  const appOf = (name, ev) => Object.assign(fakeApp(name, ev), { forfeitOnline(o) { ev.push(['forfeit', o.why, o.winner]); } });
+  const host = new RoomNet(appOf('Ana', eh)), guest = new RoomNet(appOf('Ben', eg));
+  await host.create(); await guest.join(host.code); await wait(30);
+  guest.setReady(true); await wait(30);
+  host.start(); await wait(30);
+  const realPerf = globalThis.performance;
+  let vnow = realPerf.now();
+  Object.defineProperty(globalThis, 'performance', { value: { now: () => vnow }, configurable: true, writable: true });
+  const run = async (n, { h = true, g = true } = {}) => {
+    for (let i = 0; i < n; i++) {
+      vnow += 1000 / 75;
+      if (h) { host.app.online.driver.step(); host.frame(); }
+      if (g) { guest.frame(); guest.app.online.driver.step(); }
+      if (i % 5 === 0) await wait(0);
+    }
+  };
+  try {
+    await run(steps);
+    await after({ host, guest, eh, eg, run, advance: (ms) => { vnow += ms; } });
+  } finally { Object.defineProperty(globalThis, 'performance', { value: realPerf, configurable: true, writable: true }); }
+  for (const x of [host, guest]) { try { x.destroy(); } catch { /* gone */ } }
+  return { eh, eg };
+}
+
+await test('Spielwerk-Raum: Gegner verlässt das laufende Match → sofort Sieg für den anderen, nur einmal', async () => {
+  const { eh, eg } = await playUntil(fakeRoomHub(), {
+    after: async ({ host, guest, run }) => {
+      await guest.leave(); // in the menu: "Match verlassen"
+      await wait(20);
+      await run(10, { g: false });
+      await run(150, { g: false }); // more frames: no second result
+    },
+  });
+  const f = eh.filter((e) => e[0] === 'forfeit');
+  ok(f.length === 1 && f[0][1] === 'left' && f[0][2] === 0, `Gastgeber gewinnt einmal: ${JSON.stringify(eh.filter((e) => e[0] !== 'net'))}`);
+  ok(!eh.some((e) => e[0] === 'abandon') && !eg.some((e) => e[0] === 'forfeit'), 'kein Abbruch, der Verlassende gewinnt nicht');
+  const g2 = await playUntil(fakeRoomHub(), { after: async ({ host, guest, run }) => { await host.leave(); await wait(20); await run(10, { h: false }); } });
+  ok(g2.eg.some((e) => e[0] === 'forfeit' && e[1] === 'left' && e[2] === 1), 'auch der Gast gewinnt, wenn der Gastgeber geht');
+});
+
+await test('Spielwerk-Raum: Gegner verschwindet ohne Abmeldung → Countdown, dann Sieg; Rückkehr in der Frist spielt weiter', async () => {
+  const { RECONNECT_MS } = await import(W + 'net/room.js');
+  const { eh } = await playUntil(fakeRoomHub(), {
+    after: async ({ guest, run, eh: seen }) => {
+      await guest.lobby.leave(); // tab closed: the presence vanishes, no "bye"
+      guest.lobby = null;
+      await wait(20);
+      await run(75 * 2, { g: false });
+      ok(seen.some((e) => e[0] === 'net' && /Warte/.test(e[1] || '')), 'Countdown angezeigt');
+      ok(!seen.some((e) => e[0] === 'forfeit'), 'noch kein Sieg während der Frist');
+      await run(Math.ceil(RECONNECT_MS / (1000 / 75)) + 20, { g: false });
+    },
+  });
+  ok(eh.some((e) => e[0] === 'forfeit' && e[1] === 'left'), 'nach der Frist gewinnt, wer geblieben ist');
+  // a guest that is silent for 5 s and then sends again: no win, "wieder verbunden"
+  const r = await playUntil(fakeRoomHub(), {
+    after: async ({ run }) => {
+      await run(75 * 5, { g: false });
+      await run(75 * 3);
+    },
+  });
+  ok(!r.eh.some((e) => e[0] === 'forfeit') && r.eh.some((e) => e[0] === 'toast' && /Wieder verbunden/.test(e[1])), `Rückkehr: weiter ohne Ergebnis ${JSON.stringify(r.eh.filter((e) => e[0] !== 'net').slice(-4))}`);
+});
+
+await test('Spielwerk-Raum: eigene Verbindung weg → kein Sieg, Match wird für niemanden gewertet', async () => {
+  const { RECONNECT_MS } = await import(W + 'net/room.js');
+  const { eh } = await playUntil(fakeRoomHub(), {
+    after: async ({ host, run }) => {
+      host.lobby.connected = () => false; // this browser lost the database
+      await run(Math.ceil(RECONNECT_MS / (1000 / 75)) + 200, { g: false });
+    },
+  });
+  ok(!eh.some((e) => e[0] === 'forfeit'), 'kein Sieg für den, dessen Verbindung weg ist');
+  ok(eh.some((e) => e[0] === 'abandon'), 'Match abgebrochen');
+  ok(eh.some((e) => e[0] === 'net' && /Deine Verbindung/.test(e[1] || '')), 'Meldung nennt die eigene Verbindung');
 });
 
 await test('Spielwerk-Raum: unbekannter Code, voller Raum, falsche Version', async () => {

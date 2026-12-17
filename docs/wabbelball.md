@@ -105,50 +105,56 @@ die längste gemessene Denkzeit eines Schritts lag bei etwa 1,6 ms (Zeitbudget 1
 
 ## Online
 
-**In Spielwerk** (`net/room.js`): über die Räume der Seite (`shared/backend.js`, Firebase Realtime Database). Der Gastgeber rechnet das Match
-(`net/authority.js`), der Gast schickt nur seine Tasten mit Schrittnummer und sagt das Match voraus
-(`net/client.js`, Vorhersage und Abgleich). Weil das Match deterministisch ist, schickt der Gastgeber keine
-Zustandsbilder, sondern das Protokoll der Tasten, die er benutzt hat (beide Seiten, mit Schrittnummer), seinen
-Schritt und einen Fingerabdruck des Zustands. Der Gast rechnet daraus genau das Match des Gastgebers nach
-(bestätigter Zustand) und vergleicht den Fingerabdruck; weicht er ab oder fehlt ein Stück Protokoll, bittet er um
-einen vollständigen Snapshot (JSON überträgt jede Zahl exakt). Der Gastgeber sendet sofort, wenn sich seine Tasten
-ändern oder eine Taste des Gastes zu spät kam, sonst fünfmal pro Sekunde; der Gast sofort bei einem Tastenwechsel,
-sonst viermal pro Sekunde. Während des Matches enthält die Präsenz nur, was der andere braucht (die
-Match-Einstellungen nur, bis der Gast sie hat).
+**In Spielwerk** (`net/room.js`, `net/peer.js`, Raumprotokoll 3 seit 2026-12-16): über die Räume der Seite
+(`shared/backend.js`, Firebase Realtime Database). **Beide Spieler sagen voraus** (Rollback): Jede Seite
+entscheidet ihre eigenen Tasten 1 bis 3 Schritte im Voraus (Eingabeverzögerung 13–40 ms, je nach Verbindung)
+und schickt jeden Tastenwechsel sofort mit der Schrittnummer, für die er gilt, dazu, bis zu welchem Schritt
+ihre Tasten feststehen. Beide rechnen daraus dasselbe bestätigte Match (`conf`); das gezeigte Match rechnet
+mit den bekannten Tasten des anderen weiter und nimmt nach dessen letzter bekannter Taste an, dass er sie
+hält. Widerspricht eine Nachricht dieser Annahme, wird das gezeigte Match ab dem bestätigten neu gerechnet;
+die Differenz läuft auf dem Bildschirm in wenigen Bildern aus. Der Gastgeber gibt den Takt vor (75 Schritte
+pro Sekunde) und hat die Referenzkopie (Fingerabdruck alle 16 Schritte; weicht der Gast ab, bekommt er den
+bestätigten Zustand). Der Gast stellt seinen Takt so ein, dass beide die Tasten des anderen gleich spät
+bekommen (Median gemessen auf beiden Seiten). Niemand rechnet mehr als 75 Schritte (1 s) über das hinaus,
+was der andere geschickt hat; bei längeren Aussetzern wartet das Match. Eigene Tasten werden nie verschoben.
 
-Takt des Gastes: Er läuft dem Gastgeber um etwa eine Übertragungszeit plus Reserve voraus, damit seine Tasten
-rechtzeitig ankommen. Die Uhr des Gastgebers schätzt er aus den schnellsten Nachrichten der letzten Sekunden.
-Schwankt eine Nachricht, hält er nicht an und springt nicht, sondern läuft bis zu 8 % schneller oder langsamer
-(`PredictClient.speed`, die Session übernimmt das). Der Gastgeber meldet, bei welchem seiner Schritte die letzte
-Nachricht des Gastes ankam; damit stellt der Gast seinen Vorsprung so ein, dass 9 von 10 Nachrichten mindestens
-3 Schritte zu früh ankommen. Korrekturen der Vorhersage (z. B. wenn der Gastgeber die Richtung wechselt) zeigt die
-Session nicht als Sprung, sondern als Versatz, der in wenigen Bildern ausläuft (`Session.smooth`). Verspätete Tasten
-(z. B. nach einem Aussetzer der Verbindung) spielt der Gastgeber ab dem nächsten Schritt mit ihren ursprünglichen
-Abständen nach (höchstens 8 Schritte zusätzliche Verzögerung, die sich in Tastenpausen wieder abbaut; die
-Sprungtaste wird dabei nie gekürzt); noch spätere kommen der Reihe nach, jede mindestens einen Schritt lang.
+**Warum (Ursache der Ruckler bis Protokoll 2):** Der Gast lief dem Gastgeber eine ganze Hin- und Rückreise
+plus Reserve voraus und musste die Tasten des Gastgebers über diese ganze Zeit vorhersagen (oft 10–15
+Schritte, 150 ms und mehr), der Gastgeber dagegen gar nichts. Jeder schnelle Richtungswechsel des Gastgebers
+(A, D, A, D …) erschien beim Gast als Überschwingen, das kurz darauf zurückgezogen wurde; Bälle, die der
+Gastgeber traf, flogen beim Gast von einer Stelle los, an der dessen Figur nicht gewesen war. Ein grüner Ping
+(≈ 100 ms) bedeutete trotzdem 150 ms Vorhersage beim Gast. Gemessen mit `tests/wabbelball-netbench.mjs`
+(schnelle A-D-Wechsel, gute Verbindung): Abweichung der fremden Figur beim Gast im Mittel 62 → 11
+Spielfeld-Einheiten, 95 % 125 → 28, sichtbare Sprünge über 15 Einheiten 560 → 0 pro Minute; Gastgeber neu
+13 statt 0 (jetzt fair verteilt). Einzelheiten im Bericht `docs/bericht-qualitaetsupdate-2026-12.md`.
 
-Datenmenge (gemessen mit der Nachbildung in `tests/wabbelball-online-sim.test.mjs`): je Spieler etwa 9 Updates
-pro Sekunde mit rund 200 Zeichen, zusammen etwa 20 MB pro Stunde, die Firebase an die beiden Spieler ausliefert
-(mit vollständigen Snapshots vorher etwa 83 MB). Schickt Firebase jedes Update auch an den Absender zurück, ist es
-je das Doppelte. Private Räume mit
-Code, Gegnersuche über einen gemeinsamen Warteraum, Ping-Anzeige, Meldungen bei Verbindungsabbruch, 20 Sekunden
-Wartezeit auf eine Rückkehr. Voraussetzung: keine. Jeder Browser wird von Spielwerk unsichtbar als Gast
-(anonym) bei Firebase angemeldet; ein Konto braucht es nur für die Bestenliste. Ein privater Raum
-`rooms/wb-<code>` hat zwei Plätze: Wer ihn erstellt, sitzt auf Platz 0 und ist Gastgeber (das bestimmt der
-Raum, nicht die Präsenz), der Gast nimmt Platz 1. Nur wer einen Platz hat, liest und schreibt im Raum; die
-Präsenz liegt unter `rooms/<raum>/peers/<platz>` als JSON-Text (höchstens 8000 Zeichen), ohne Konto-ID. Die
-Gegnersuche trifft sich in `lobby/wb` (Einträge höchstens 1500 Zeichen). Der Gast rechnet das Match aus dem
-Tastenprotokoll selbst mit und übernimmt das Ergebnis des Gastgebers nur, wenn es mit seiner eigenen Rechnung
-übereinstimmt; abgebrochene Online-Matches werden für niemanden gewertet. Fehlt Online, nennt das Spiel
-den Grund (`RoomNet.reason`): `access` (weder `room` noch `user`: die Gast-Anmeldung ging nicht), `conn`
-(`user` vorhanden, `room` nicht: Verbindung, z. B. VPN oder Schulnetz) oder `host` (für diese Kopie von
-Spielwerk sind keine Online-Dienste eingerichtet). Lehnt der Raum die Präsenz ab, meldet die Lobby das einmal
-mit dem Fehlercode. Der Online-Bildschirm erklärt, wie man Mitspieler einlädt (Link und Raumcode schicken).
-Seiten mit einer älteren Online-Version (Protokoll 1) und neue Seiten (Protokoll 2) spielen nicht zusammen; das
-Spiel meldet das und bittet beide, die Seite neu zu laden.
-Einschränkung: Weil der Gastgeber rechnet, hat er die Autorität; ein manipulierter Gastgeber-Browser könnte
-schummeln. Für faire Wettkämpfe ist der eigene Server gedacht. Wiederholungen von Online-Matches behält nur
-der Gastgeber (der Gast bekommt Ergebnis und Statistik).
+**Verbindungsanzeige:** Der Ping allein sagt wenig. Die Anzeige berücksichtigt jetzt auch, wie viele
+Schritte der andere vorhergesagt wird (Median und 90 %), die Schwankung und ob das Match warten musste
+(«Ping 84 ms · schwankend» / «verzögert», Farbe gelb oder rot). Mit «Bildrate anzeigen» erscheint eine
+Diagnosezeile: Rolle, RTT, Eingabeverzögerung beider Seiten, Vorhersage, Schwankung, Wartezeiten,
+Korrekturen, Nachrichten, Abweichungen.
+
+**Verlassen, Abbruch, Wiederverbinden:** Wer das laufende Match über das Menü verlässt, bestätigt «zählt als
+Niederlage»; sein Gegner sieht sofort **«Du hast gewonnen! Dein Gegner hat das Match verlassen.»** mit «Neuen
+Gegner suchen», «Erneut spielen» und «Hauptmenü». Schliesst jemand den Tab, geht ein «bye» mit (wenn der
+Browser es noch schickt); sonst merkt der andere das Fehlen der Präsenz oder Stille ab 1,5 s und zählt 15 s
+herunter («Verbindung zu … unterbrochen. Warte 12 s …», bei verborgenem Tab «… hat das Spiel kurz
+verlassen»). Kommt der Gegner zurück, geht es weiter («Wieder verbunden»), sonst gewinnt, wer geblieben ist –
+aber nur, wenn die eigene Verbindung funktioniert; wer selbst die Verbindung verloren hat, bekommt «Das Match
+wird für niemanden gewertet». Ein Sieg durch Aufgabe zählt als Online-Sieg; der Erfahrungsbonus für den
+Sieg zählt nur so weit, wie das Match gespielt wurde (mindestens 25 %), damit niemand billige Siege
+erzeugt; «Siege ohne Gegenpunkt» zählt er nicht. Jedes Match endet nur einmal (keine doppelten Ergebnisse).
+
+**Daten:** je Spieler etwa 11 bis 17 Updates pro Sekunde (jeder Tastenwechsel sofort, sonst alle 150 ms),
+gemessen 25–40 MB Download pro Stunde Match für beide zusammen (vorher 19–29 MB; Firebase rechnet den
+Download ab). Präsenz unter
+`rooms/<raum>/peers/<platz>` als JSON-Text, unverändert in den Regeln (höchstens 8000 Zeichen). Private
+Räume mit Code, Gegnersuche über `lobby/wb`, keine Konto-ID in der Präsenz. Seiten mit Protokoll 2 und 3
+spielen nicht zusammen; die Lobby meldet das (bitte beide neu laden), die Gegnersuche paart sie nicht.
+
+Einschränkung: Weil der Gastgeber die Referenz hat, könnte ein manipulierter Gastgeber-Browser schummeln;
+der Gast prüft das Ergebnis mit seiner eigenen Rechnung und wertet bei Abweichung nicht. Für Wettkämpfe ist
+der eigene Server gedacht. Beide Seiten behalten jetzt eine Wiederholung des Matches.
 
 **Eigener Server** (`server/wabbelball/`, `net/ws.js`): rechnet das Match selbst; beide Spieler sagen voraus.
 Wird nur benutzt, wenn eine eigenständige Seite `window.WABBELBALL_SERVER` setzt. Der Server ist nirgends
@@ -180,9 +186,13 @@ Zufallsbelohnungen. Bestenliste in Spielwerk: Stufe und Erfahrung, bei Gleichsta
 ```sh
 node tests/wabbelball.test.mjs          # Physik, Regeln, Modi (25 Tests)
 node tests/wabbelball-systems.test.mjs  # KI, Wiederholungen, Statistik, Fortschritt, Speicher, Tasten, Training (16)
-node tests/wabbelball-net.test.mjs      # Protokoll, Tastenprotokoll, Online-Synchronität, Spielwerk-Räume, Server (19)
+node tests/wabbelball-net.test.mjs      # Protokoll, Online-Synchronität, Spielwerk-Räume (auch Verlassen, Wiederverbinden,
+                                        # eigene Verbindung weg), Server (22)
 node tests/wabbelball-online-sim.test.mjs  # Online über eine nachgebildete Firebase-Verbindung (gut, wackelig,
-                                           # schlecht): Sprünge und Hänger beim Gast, Tasten, Datenmenge (3)
+                                           # schlecht): Sprünge und Hänger auf beiden Seiten, Tasten, Datenmenge (3)
+node tests/wabbelball-netbench.mjs         # Messung, keine Prüfung: Abweichung der fremden Figur, des Balls und der
+                                           # eigenen Figur auf beiden Seiten, alt gegen neu (--dir <alte Version>),
+                                           # Optionen --input ad|ai, --profile, --fpsHost/--fpsGuest
 npm test                                 # alle vier
 ```
 
@@ -195,10 +205,12 @@ npm test                                 # alle vier
   ist geschätzt (Inhalt gemessen, Hülle und Verschlüsselung angenommen).
 - Hat die Verbindung des Gastes einen Aussetzer, kommen seine Tasten verspätet beim Gastgeber an. Sie gehen nicht
   verloren, wirken aber später; die eigene Figur des Gastes wird dann sichtbar (weich) zurückgeholt.
-- Der Gastgeber sieht Schläge sofort, der Gast erst nach Übertragung und Abgleich (einige Schritte später); das
-  ist ein Vorteil für den Gastgeber. Ein einzelner Kontrolllauf KI gegen KI (gleiche Stärke) im echten Takt endete
-  5:0 für den Gastgeber, dieselben KIs spielten offline 3:5; das ist ein Hinweis, kein Beweis. Fairer ist der
-  eigene Server, bei dem beide vorhersagen.
-- Ist der Tab des Gastgebers im Hintergrund, verlangsamt der Browser das Match; der Gast sieht dann „Verbindung
-  unterbrochen“, bis der Gastgeber zurück ist.
+- Seit Protokoll 3 sagen beide voraus und sehen die Figur des anderen mit kleinen Korrekturen (gute Verbindung:
+  im Mittel ≈ 11 Einheiten); die Eingabeverzögerung von 27–40 ms ist der Preis dafür. Bei schlechten
+  Verbindungen mit Aussetzern bleiben sichtbare Korrekturen; sie sind jetzt auf beide Seiten verteilt.
+- Die Messwerte stammen aus einer Nachbildung der Firebase-Verbindung; ein echter Test mit zwei Personen über
+  das Internet steht nach der Veröffentlichung aus (lokal mit zwei Browser-Instanzen und den Firebase-Emulatoren
+  geprüft: Match, Verlassen, Tab schliessen).
+- Ist der Tab eines Spielers im Hintergrund, hält der Browser sein Match an; der andere sieht «… hat das Spiel
+  kurz verlassen» mit 15 s Countdown.
 - Controller-Vibration funktioniert nur in Browsern, die `vibrationActuator` anbieten.

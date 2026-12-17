@@ -146,6 +146,15 @@ export class Hud {
   }
 
   setFps(text) { this.fps.hidden = !text; if (text) this.fps.textContent = text; }
+
+  // detailed connection numbers (online, when "show frame rate" is on): round trip, input delay of
+  // both sides, how many steps the other side is predicted (median, 90 %), spread, waits, corrections
+  setDiag(d) {
+    if (!this.diag) { this.diag = h('div', { class: 'wb-diag', hidden: true }); this.el.append(this.diag); }
+    if (!d) { this.diag.hidden = true; return; }
+    this.diag.hidden = false;
+    this.diag.textContent = `${d.role === 'host' ? 'Gastgeber' : 'Gast'} · RTT ${d.rtt} ms · Verzögerung ${d.delay}/${d.delayThem ?? '?'} · Vorhersage ${d.predict} (90 %: ${d.predict90}) Schritte · Schwankung ${d.jitter} · Warten ${d.waits} · Korrekturen ${d.corrections} (max ${d.corrMax} px) · ${d.recvd}↓ ${d.sent}↑${d.mismatches ? ` · Abweichungen ${d.mismatches}` : ''}`;
+  }
   show(on) { this.el.hidden = !on; if (on) this.layoutDots(); }
   destroy() { this.el.remove(); }
 }

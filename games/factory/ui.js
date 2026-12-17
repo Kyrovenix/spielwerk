@@ -13,8 +13,8 @@ export const css = `
 .ft kbd { display: inline-block; min-width: 1.4em; padding: 0 5px; border-radius: 4px; border: 1px solid var(--ft-line2); border-bottom-width: 2px; font: 700 11px/1.6 var(--ft-body); text-align: center; background: rgba(255,255,255,0.06); color: #fff; }
 .ft .num { font-variant-numeric: tabular-nums; }
 .ft .good { color: var(--ft-good); } .ft .bad { color: var(--ft-bad); } .ft .warn { color: var(--ft-warn); } .ft .dim { color: var(--ft-dim); }
-.ft .ft-panel { background: var(--ft-glass); border: 1px solid var(--ft-line); border-radius: 12px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 10px 30px rgba(0,0,0,0.28); }
-.ft .ft-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--ft-line); background: rgba(255,255,255,0.06); font-weight: 650; font-size: 13px; transition: background-color .12s, border-color .12s; white-space: nowrap; }
+.ft .ft-panel { background: var(--ft-glass); border: 1px solid var(--ft-line); border-radius: var(--swg-r-l, 18px); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 10px 30px rgba(0,0,0,0.28); }
+.ft .ft-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 12px; border-radius: var(--swg-r-s, 10px); border: 1px solid var(--ft-line); background: rgba(255,255,255,0.06); font-weight: 650; font-size: 13px; transition: background-color .12s, border-color .12s; white-space: nowrap; }
 .ft .ft-btn:hover:not(:disabled) { background: rgba(255,255,255,0.13); border-color: var(--ft-line2); }
 .ft .ft-btn:disabled { opacity: 0.45; }
 .ft .ft-btn.pri { background: var(--ft-acc); color: var(--ft-ink); border-color: transparent; }

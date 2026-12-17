@@ -244,7 +244,7 @@ export class Tutorial {
   }
 
   overlay(ctx, t) {
-    if (this.spots) for (const s of this.spots) drawSpot(ctx, s.x, t, '#22c3b5', s.done);
+    if (this.spots) for (const s of this.spots) drawSpot(ctx, s.x, t, '#ffd23a', s.done);
   }
 }
 

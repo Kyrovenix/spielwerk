@@ -8,6 +8,8 @@ import { Level, TICK } from './game.js';
 import { WORLDS, LEVELS, byId } from './levels/index.js';
 import * as store from './save.js';
 import { lb, profile } from '../../shared/net.js';
+import { useTheme } from '../../shared/ui/theme.js';
+import { AutoQuality } from '../../shared/perf.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const fmtS = (ms) => `${(ms / 1000).toFixed(2).replace('.', ',')} s`;
@@ -21,6 +23,8 @@ export function mount(root, ctx = {}) {
   style.textContent = CSS;
   document.head.appendChild(style);
   root.classList.add('rp');
+  // Spielwerk's shared game look (shared/ui/theme.js) with this game's own accent colour
+  const theme = useTheme(root, { accent: '#6cc04a', accentInk: '#0b1a08' });
   root.innerHTML = HTML;
   const $ = (id) => root.querySelector('#' + id);
   const on = (t, ev, f, o = {}) => t.addEventListener(ev, f, { ...o, signal });
@@ -35,7 +39,8 @@ export function mount(root, ctx = {}) {
   let view;
   try { view = new View($('rp-cv'), qName()); } catch (e) {
     root.innerHTML = '<div class="rp-screen rp-modal"><div class="rp-card"><h2 class="rp-disp">Kein WebGL</h2><p>Dieser Browser kann keine 3D-Grafik anzeigen. Aktiviere die Hardwarebeschleunigung oder probiere einen anderen Browser.</p></div></div>';
-    return { unmount() { root.innerHTML = ''; root.classList.remove('rp'); style.remove(); } };
+    return { unmount() {
+      theme.release(); root.innerHTML = ''; root.classList.remove('rp'); style.remove(); } };
   }
   const audio = new Sound();
   audio.setVolumes(set.sfx, set.music);
@@ -377,7 +382,7 @@ export function mount(root, ctx = {}) {
     const k = e.target.dataset?.s;
     if (!k) return;
     if (k === 'sfx' || k === 'music') { set[k] = +e.target.value; audio.setVolumes(set.sfx, set.music); }
-    if (k === 'quality') { set.quality = e.target.value; view.setQuality(qName()); layout(); }
+    if (k === 'quality') { set.quality = e.target.value; view.setQuality(qName()); layout(); autoQ.sync(qName()); }
     persist();
   });
 
@@ -559,7 +564,10 @@ export function mount(root, ctx = {}) {
   on(document, 'visibilitychange', () => { if (document.hidden && screen === 'play') pauseDialog(); last = performance.now(); });
 
   // ---------- loop ----------
-  let fpsN = 0, fpsT = 0, slow = 0;
+  const autoQ = new AutoQuality({
+    levels: ['low', 'medium', 'high'], level: view.qname || qName(), enabled: () => set.quality === 'auto',
+    apply: (q) => { view.setQuality(q); layout(); },
+  });
   function frame(now) {
     if (!alive) return;
     raf = requestAnimationFrame(frame);
@@ -604,13 +612,9 @@ export function mount(root, ctx = {}) {
     }
     drawTrails();
     audio.tick();
-    // keep the frame rate up on slow devices: lower the resolution step by step
-    fpsN++; fpsT += dt;
-    if (fpsT >= 2) {
-      const fps = fpsN / fpsT;
-      if (set.quality === 'auto' && fps < 40 && screen === 'play') { slow++; if (slow >= 2 && view.qname !== 'low') { view.setQuality(view.qname === 'high' ? 'medium' : 'low'); layout(); slow = 0; } } else slow = 0;
-      fpsN = 0; fpsT = 0;
-    }
+    // keep the frame rate near 60 on slow devices (shared/perf.js): only while a level is played,
+    // after a settling time, measured over several seconds, one step at a time
+    autoQ.frame(dt, { playing: screen === 'play' });
   }
 
   // ---------- start ----------
@@ -621,6 +625,7 @@ export function mount(root, ctx = {}) {
 
   const api = {
     unmount() {
+      theme.release();
       alive = false;
       cancelAnimationFrame(raf);
       ac.abort();

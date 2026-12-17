@@ -8,6 +8,7 @@ import * as store from './save.js';
 import { Round, DIFF, BY, pool, roundSize, countFits, shuffle } from './quiz.js';
 import { Sound } from './audio.js';
 import { lb, profile } from '../../shared/net.js';
+import { useTheme } from '../../shared/ui/theme.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const TOTAL = COUNTRIES.length;
@@ -58,6 +59,8 @@ export function mount(root, ctx = {}) {
   style.textContent = CSS;
   document.head.appendChild(style);
   root.classList.add('fq');
+  // Spielwerk's shared game look (shared/ui/theme.js) with this game's own accent colour
+  const theme = useTheme(root, { accent: '#ffd23a', accentInk: '#201800' });
   root.innerHTML = '<div class="fq-view" id="fq-view"></div><div class="fq-modal" id="fq-modal" hidden></div><div class="fq-toast" id="fq-toast" role="status" aria-live="polite"></div><div class="fq-sr" id="fq-live" aria-live="assertive"></div>';
   const $ = (id) => root.querySelector('#' + id);
   const view = $('fq-view'), modal = $('fq-modal');
@@ -734,6 +737,7 @@ export function mount(root, ctx = {}) {
 
   const api = {
     unmount() {
+      theme.release();
       alive = false;
       qToken++;
       ac.abort();

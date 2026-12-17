@@ -16,6 +16,7 @@ import {
   PIECES, PIECE, SURF_OPTS, WALL_OPTS, THEME_KEYS, WIDTHS, defaultParams, makeDef, overlapPieces,
   encodeTrack, decodeTrack, generateTrack, dailySeed,
 } from './editor.js';
+import { useTheme } from '../../shared/ui/theme.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -45,6 +46,8 @@ export function mount(root, ctx = {}) {
   style.textContent = CSS;
   document.head.appendChild(style);
   root.classList.add('pr');
+  // Spielwerk's shared game look (shared/ui/theme.js) with this game's own accent colour
+  const theme = useTheme(root, { accent: '#3d6bff', accentInk: '#ffffff' });
   root.innerHTML = HTML;
   let onLb = null;
 
@@ -1673,6 +1676,7 @@ export function mount(root, ctx = {}) {
 
   return {
     unmount() {
+      theme.release();
       alive = false;
       ac.abort();
       cancelAnimationFrame(raf);

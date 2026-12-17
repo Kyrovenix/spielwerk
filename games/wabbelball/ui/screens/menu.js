@@ -90,7 +90,9 @@ export function pauseScreen(app) {
   list.append(item(P.settings, () => app.go('settings', { inGame: true })));
   list.append(item(P.help, () => app.go('help')));
   list.append(item(training ? T.training.exit : P.quit, async () => {
-    if (training || app.state === 'replay' || await app.confirm({ title: P.quit, text: online ? T.online.winLeave : P.quitConfirm, ok: P.quit, danger: true })) app.toMenu();
+    // online: leaving a running match counts as a loss, the other player wins at once
+    if (online) { app.quitOnline(); return; }
+    if (training || app.state === 'replay' || await app.confirm({ title: P.quit, text: P.quitConfirm, ok: P.quit, danger: true })) app.toMenu();
   }, 'wb-out'));
   list.firstChild.setAttribute('data-autofocus', '');
   const el = h('div', { class: 'wb-screen wb-solid', role: 'dialog', 'aria-label': P.title, style: { justifyContent: 'center' } },

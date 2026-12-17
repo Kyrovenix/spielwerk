@@ -76,6 +76,10 @@ export function cleanPresence(p, host) {
   if (host && Array.isArray(p.bots)) o.bots = p.bots.slice(0, 7).map((b) => cleanState(b, 10)).filter(Boolean);
   const hits = cleanHits(p.hits);
   if (hits?.length) o.hits = hits;
+  // the sender's time of its car state (ms, its own clock) for the interpolation of the receiver
+  if (isInt(p.ts, 0, 1e11)) o.ts = p.ts;
+  // the race this player left on purpose (the others end their race with it at once when it was the last one)
+  if (isInt(p.bye, 1, 1e9)) o.bye = p.bye;
   return o;
 }
 
@@ -120,6 +124,27 @@ export class Online {
     await this.push(true);
     this.emit();
   }
+  // leaving a running race on purpose: the others learn it at once, then the room is left
+  async bye(seq) {
+    if (!this.lobby) return;
+    this.state.bye = seq || 1;
+    await Promise.race([this.push(true), new Promise((r) => setTimeout(r, 800))]);
+    await new Promise((r) => setTimeout(r, 250));
+    await this.leave();
+  }
+  // the page is going away during a race: say "bye" without waiting, then leave
+  byeNow(seq) {
+    if (!this.lobby) return;
+    this.state.bye = seq || 1;
+    this.push(true).catch(() => {});
+    this.leave().catch(() => {});
+  }
+  // is this browser connected to the database (false while the connection is lost)
+  connected() { try { return this.lobby?.connected?.() !== false && !(this.okAt && performance.now() - this.okAt > 6000 && performance.now() - this.lastSend < 1000); } catch { return true; } }
+  // peers that just left, with their last presence (checked)
+  departed() {
+    try { return (this.lobby?.departed?.() || []).map((x) => ({ peer: x.peer, ...(cleanPresence(x.presence, false) || {}) })); } catch { return []; }
+  }
   async leave() {
     clearTimeout(this.later); this.later = 0;
     try { this.unsub?.(); this.unGone?.(); await this.lobby?.leave(); } catch { /* gone */ }
@@ -136,7 +161,7 @@ export class Online {
       return;
     }
     this.lastSend = now; this.dirty = false;
-    try { await this.lobby.presence(this.wire(now)); } catch (e) { if (e?.code === 'invalid_argument') console.warn('Präsenz zu gross', e.message); }
+    try { await this.lobby.presence(this.wire(now)); this.okAt = performance.now(); } catch (e) { if (e?.code === 'invalid_argument') console.warn('Präsenz zu gross', e.message); }
   }
   // what goes over the network: during a race, once all others have started (and read the cars and
   // paints at their start), without paint, ready flag and race settings; hits only while they are new
@@ -169,6 +194,7 @@ export class Online {
   sendCar(car, e) {
     const r = (v, k = 100) => Math.round(v * k) / k;
     this.state.st = [r(car.x), r(car.y), r(car.z), r(car.yaw, 1000), r(car.speed, 10), car.nLevel, car.wreck ? 1 : 0, Math.round(e.progress), e.lap, e.finished ? 1 : 0, e.finished ? Math.round(e.finishT * 1000) : 0];
+    this.state.ts = Math.round(performance.now());
     this.push();
   }
   sendBots(list) {

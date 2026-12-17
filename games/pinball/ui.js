@@ -74,7 +74,7 @@ export const css = `
 .pb-panel h3 { margin: 0; font-size: 22px; }
 .pb-panel p { margin: 0; color: #c3cde0; }
 .pb-btns { display: grid; gap: 8px; }
-.pb-btn { min-height: 46px; padding: 0 18px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #fff; font: 700 16px 'Archivo', sans-serif; cursor: pointer; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 10px; touch-action: manipulation; }
+.pb-btn { min-height: 46px; padding: 0 18px; border-radius: var(--swg-r-m, 14px); border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #fff; font: 700 16px 'Archivo', sans-serif; cursor: pointer; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 10px; touch-action: manipulation; }
 .pb-btn:hover, .pb-btn:focus-visible { background: rgba(255,255,255,.12); outline: none; border-color: rgba(255,255,255,.4); }
 .pb-btn.pri { background: var(--acc, #ff3df2); color: #12051a; border-color: transparent; font: 900 24px 'Big Shoulders Display', 'Arial Narrow', sans-serif; text-transform: uppercase; justify-content: center; }
 .pb-btn.sm { min-height: 38px; font-size: 14px; }

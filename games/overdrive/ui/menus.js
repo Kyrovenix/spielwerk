@@ -576,7 +576,7 @@ const SCREENS = {
       const facts = [['Zeit', me.time && me.time < 1e5 ? fmtTime(me.time * 1000) : '–'], ['Knockdowns', st.kd], ['Barrel Rolls · 360°', `${st.rolls} · ${st.flats + st.spins}`], ['Knapp vorbei', st.near], ['Perfekte Nitros', st.perfect], ['Höchstgeschw.', Math.round(st.top * 3.6) + ' km/h']];
       if (R.mode === 'drift') facts.unshift(['Drift-Punkte', fmtNum(me.driftScore)]);
       if (R.mode === 'pursuit') facts.unshift(['Festnahmen', `${me.takedowns}/${me.suspects}`]);
-      return `<div class="ox-page" style="inset:calc(var(--u)*3)"><div class="ox-ph"><h1>${esc(title)}</h1><div class="ox-dim">${esc(modeName(R.mode))} · ${esc(R.track.name)}</div></div>
+      return `<div class="ox-page" style="inset:calc(var(--u)*3)"><div class="ox-ph"><h1>${esc(title)}</h1>${rw.forfeit ? `<div style="font:700 calc(var(--u)*1.6)/1.3 Archivo;color:#fff" role="status">${esc(rw.forfeit)}</div>` : ''}<div class="ox-dim">${esc(modeName(R.mode))} · ${esc(R.track.name)}</div></div>
         <div class="ox-res"><div class="ox-panel ox-det">
           ${p.stars != null ? `<div class="ox-row"><span style="font-size:calc(var(--u)*4)">${stars(p.stars, 3)}</span>${p.newStars ? `<span class="ox-tk">+${p.newStars} neue Sterne</span>` : ''}</div>` : ''}
           <dl class="ox-kv">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>

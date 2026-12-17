@@ -2,6 +2,7 @@
 // everything again (styles, listeners, timers, sounds, connections, elements).
 // ctx (from the portal): isActive() – the game frame has the focus; activate(); onStart(); intent.
 import { CSS } from './ui/style.js';
+import { useTheme } from '../../shared/ui/theme.js';
 import { App } from './game/app.js';
 
 let styleRefs = 0;
@@ -21,6 +22,8 @@ export function mount(root, ctx = {}) {
     document.head.appendChild(styleEl);
   }
   styleRefs++;
+  // Spielwerk's shared game look (shared/ui/theme.js) with this game's own accent colour
+  const theme = useTheme(root, { accent: '#ffd23a', accentInk: '#2a1d00' });
   let app = null;
   try {
     app = new App(root, c);
@@ -31,12 +34,13 @@ export function mount(root, ctx = {}) {
     box.className = 'wb-root';
     box.innerHTML = '<div class="wb-screen wb-solid" style="justify-content:center;text-align:center"><h2 class="wb-h">Wabbelball konnte nicht starten.</h2><p>Lade die Seite neu und versuch es nochmal.</p></div>';
     root.appendChild(box);
-    return { unmount() { box.remove(); release(); } };
+    return { unmount() { box.remove(); theme.release(); release(); } };
   }
   return {
     unmount() {
       try { app.destroy(); } catch (e) { console.warn(e); }
       if (globalThis.__wbApp === app) delete globalThis.__wbApp;
+      theme.release();
       release();
     },
   };

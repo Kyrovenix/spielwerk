@@ -159,7 +159,8 @@ function pageTab(body) {
       <div class="sw-row"><button class="sw-btn2" type="button" data-savepause>Pause speichern</button><button class="sw-ghost sw-sm" type="button" data-reset>Änderungen verwerfen</button></div>
     </section>
     <section class="sw-panel">
-      <div class="sw-panel-h"><h2>Ankündigung</h2><span class="sw-note">Erscheint oben auf der Startseite. Leer lassen = keine.</span></div>
+      <div class="sw-panel-h"><h2>Ankündigung</h2><span class="sw-note">Erscheint gross oben auf der Startseite, mit «Neu», bis jemand sie gesehen hat. Leer lassen = keine.</span></div>
+      <p class="sw-note" style="margin:0">Zwei Zeilen: die erste wird die Überschrift, die zweite der Text. Eine kurze einzelne Zeile erscheint als Überschrift. Nennt der Text ein Spiel, kommt ein Knopf zum Spiel dazu.</p>
       <form class="sw-form" id="sw-banner-form">
         <label class="sw-field"><span>Text</span><textarea id="sw-banner-in" maxlength="240" rows="2">${esc(siteCfg.banner)}</textarea></label>
         <div class="sw-row"><button class="sw-btn2" type="submit">Ankündigung speichern</button></div>

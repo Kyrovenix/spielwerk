@@ -9,6 +9,7 @@ import { siteCfg, SITE_DOC, applySiteCfg, loadCachedCfg, toStore, gameState } fr
 import { setupAdmin, adminPage, adminBusy, setMemeCount } from './admin.js';
 import { watchPending, stopWatching } from './admin-meme.js';
 import * as pause from './pause.js';
+import { lacking, showNotice } from './compat.js';
 import { TRACKS } from '../games/polyrush/tracks.js';
 import { fmtTime, MEDALS } from '../games/polyrush/common.js';
 import { fwDaily } from '../games/firnwache/daily.js';
@@ -376,7 +377,48 @@ const badge = (g) => (gameState(g.id) === 1 ? '<span class="sw-badge sw-paused">
 const hook = (g) => g.hook || g.tagline;
 
 // ---------- the owner's settings (portal/site.js), the pause and bans ----------
-const bannerHtml = () => (siteCfg.banner ? `<div class="sw-banner"><span class="sw-eyebrow">Ankündigung</span><p>${esc(siteCfg.banner)}</p></div>` : '');
+// The announcement on the home page (text from Admin › Ankündigung). It has to be noticed: its own
+// card with the accent colour, a soft glow, a "Neu" mark until this text was seen once, one calm
+// entrance (no blinking, no repetition), a link to the game it names. The first line is the
+// headline when there are two lines; a short single line is shown big. "Ausblenden" makes it a slim
+// line for this text (new text: full card again).
+const ANN_KEY = 'spielwerk.ann';
+const annHash = (t) => { let h = 2166136261; for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); };
+const annState = () => { try { return JSON.parse(localStorage.getItem(ANN_KEY) || '{}') || {}; } catch { return {}; } };
+const annSave = (o) => { try { localStorage.setItem(ANN_KEY, JSON.stringify(o)); } catch { /* full or blocked */ } };
+function bannerHtml() {
+  const text = String(siteCfg.banner || '').trim();
+  if (!text) return '';
+  const id = annHash(text), st = annState();
+  const lines = text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const head = lines.length > 1 ? lines[0] : text.length <= 90 ? text : '';
+  const body = lines.length > 1 ? lines.slice(1).join(' ') : head ? '' : text;
+  // a game named in the text gets a button
+  const g = shownGames().find((x) => text.toLowerCase().includes(x.title.toLowerCase()));
+  const isNew = st.seen !== id;
+  const slim = st.slim === id;
+  return `<section class="sw-ann${slim ? ' sw-slim' : ''}${isNew ? ' sw-fresh' : ''}" aria-label="Ankündigung" data-ann="${id}">
+    <span class="sw-ann-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 10v4a1 1 0 0 0 1 1h2l5 4V5L6 9H4a1 1 0 0 0-1 1zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <div class="sw-ann-b">
+      <div class="sw-row"><span class="sw-eyebrow">Ankündigung</span>${isNew ? '<span class="sw-badge">Neu</span>' : ''}</div>
+      ${head ? `<h2 class="sw-ann-h">${esc(head)}</h2>` : ''}${body ? `<p>${esc(body)}</p>` : ''}
+    </div>
+    <div class="sw-ann-a">${g && playable(g.id) ? `<a class="sw-play sw-sm" href="#${g.id}">${ICON.play}${esc(g.title)}</a>` : ''}<button type="button" class="sw-ann-x" data-ann-x>${slim ? 'Einblenden' : 'Ausblenden'}</button></div>
+  </section>`;
+}
+// after the card was shown: "Neu" only once per text; the button toggles the slim line
+function wireBanner(el) {
+  const card = el?.querySelector('.sw-ann');
+  if (!card) return;
+  const id = card.dataset.ann, st = annState();
+  if (st.seen !== id) annSave({ ...st, seen: id });
+  card.querySelector('[data-ann-x]')?.addEventListener('click', () => {
+    const s = annState();
+    annSave({ ...s, slim: s.slim === id ? '' : id });
+    el.innerHTML = bannerHtml().replace(' sw-fresh', '');
+    wireBanner(el);
+  });
+}
 let owner = null; // null until the viewer is known, then true or false
 let siteDb = null;
 let siteSaving = false;
@@ -764,7 +806,11 @@ function home() {
   // the stage is built again when the list of games changed (a game switched on or off)
   if (!$('sw-hero') || heroList.map((g) => g.id).join() !== shownGames().map((g) => g.id).join()) homeShell(); else heroShow(heroIdx, false);
   const bn = $('sw-banner');
-  if (bn) bn.innerHTML = bannerHtml();
+  if (bn) {
+    // drawn again only when the text changed, so the entrance plays once
+    const html = bannerHtml(), key = siteCfg.banner || '';
+    if (bn.dataset.text !== key) { bn.dataset.text = key; bn.innerHTML = html; wireBanner(bn); }
+  }
   gamesFill();
   // one line per game: who leads, and where you stand
   $('sw-sec-champs').innerHTML = `
@@ -901,7 +947,7 @@ function gamePage(g) {
     });
   });
   view.querySelectorAll('[data-shot]').forEach((b) => b.addEventListener('click', () => openShots(shots, +b.dataset.shot, b)));
-  $('sw-play')?.addEventListener('click', () => play(g, null));
+  $('sw-play')?.addEventListener('click', () => start(g, null));
   $('sw-theater').addEventListener('click', () => theater(!document.body.classList.contains('sw-theater')));
   $('sw-fs').addEventListener('click', fullscreen);
   if (!canFullscreen()) $('sw-fs').hidden = true;
@@ -910,7 +956,16 @@ function gamePage(g) {
   // drawn again while the game is still loading (e.g. saves from the account arrived): the game will
   // mount into this new frame, so its start picture must not cover it
   if (play.token && !current) $('sw-splash').hidden = true;
-  if (intent) play(g, intent);
+  if (intent) start(g, intent);
+}
+
+// Before a game starts: a device without the input the game needs (no touch controls, and neither
+// mouse nor keyboard) gets a short message first, with the choice to start anyway (portal/compat.js).
+function start(g, intent) {
+  if (current || play.token) return;
+  const frame = $('sw-frame');
+  if (!frame || !lacking(g) || document.querySelector('.sw-compat')) { play(g, intent); return; }
+  showNotice(frame, g, { onPlay: () => play(g, intent), onBack: () => { location.hash = '#'; } });
 }
 
 function refreshGameSide(g) {

@@ -19,6 +19,7 @@ import * as store from './save.js';
 import { css as CSS, ICON, esc, fmt, fmtFr, fmtKN, fmtT, pct, matSwatch } from './ui.js';
 import { stressCss, biomeOf, timeOf } from './palette.js';
 import { lb, profile } from '../../shared/net.js';
+import { useTheme } from '../../shared/ui/theme.js';
 
 const TOOL_NAMES = { joint: 'Gelenke', move: 'Verschieben', select: 'Auswahl', erase: 'Löschen' };
 const BUILD_MODES = {
@@ -44,6 +45,8 @@ export function mount(root, ctx = {}) {
   style.textContent = CSS;
   document.head.appendChild(style);
   root.classList.add('be');
+  // Spielwerk's shared game look (shared/ui/theme.js) with this game's own accent colour
+  const theme = useTheme(root, { accent: '#ffd23a', accentInk: '#201800' });
   root.innerHTML = `<canvas class="be-gl" tabindex="0"></canvas><canvas class="be-2d" tabindex="0" hidden></canvas>
     <div class="be-ui"></div><div class="be-toasts"></div>
     <div class="be-loading"><div><div class="be-spin"></div><b class="be-disp" style="font-size:30px">Bridge Engineer</b><span class="dim">Wird geladen …</span></div></div>`;
@@ -1160,6 +1163,7 @@ export function mount(root, ctx = {}) {
 
   return {
     unmount() {
+      theme.release();
       persist(true);
       alive = false;
       cancelAnimationFrame(raf);

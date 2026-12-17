@@ -11,6 +11,7 @@ import { UI, compactPaint, expandPaint } from './ui/menus.js';
 import { HUD } from './ui/hud.js';
 import { CSS } from './ui/style.js';
 import { Online, decodeState } from './net.js';
+import { RemoteTrack } from './game/netinterp.js';
 import { GFX_PRESETS, qualityOf } from './settings.js';
 import { carById, perf, CARS } from './data/cars.js';
 import { trackById, ENVS } from './data/tracks.js';
@@ -18,8 +19,12 @@ import { starsFor } from './data/career.js';
 import { Track } from './game/track.js';
 import { lb, profile, cleanName, shownName } from '../../shared/net.js';
 import { clamp, dayId, esc } from './util.js';
+import { useTheme } from '../../shared/ui/theme.js';
 
 const PCOL = ['#ff3b1f', '#3fb6ff', '#3fd18b', '#ffd23a'];
+const RECONNECT_MS = 15000; // a player whose connection broke has this long to come back
+const SILENT_MS = 2500; // no new car state for this long: the connection counts as interrupted
+const LOAD_MS = 30000; // a player who has not started yet may take this long to load the track
 const TIPS = [
   'Tippe Nitro im gelben Fenster ein zweites Mal: Perfekter Nitro.',
   'Volle Nitroleiste? Zweimal tippen löst die Schockwelle aus und schiebt Gegner weg.',
@@ -38,6 +43,8 @@ export function mount(root, ctx = {}) {
   let alive = true;
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
   root.classList.add('ox');
+  // Spielwerk's shared game look (shared/ui/theme.js) with this game's own accent colour
+  const theme = useTheme(root, { accent: '#ff3b1f', accentInk: '#ffffff' });
   root.innerHTML = '<div class="ox-hudl"></div><div class="ox-touch"><button class="l">◀</button><button class="r">▶</button><button class="d">Drift</button><button class="n">Nitro</button><button class="p">II</button></div><div class="ox-boot"><div><div class="ox-logo">OVER<b>DRIVE</b> <i>X</i></div><div class="ox-load"><i></i></div><p>Lädt Motoren, Strecken und Lack …</p></div></div>';
   const hudLayer = root.querySelector('.ox-hudl'), touchEl = root.querySelector('.ox-touch'), bootEl = root.querySelector('.ox-boot');
   const loadBar = bootEl.querySelector('.ox-load i');
@@ -244,28 +251,42 @@ export function mount(root, ctx = {}) {
     const peers = net.peers();
     const me = net.myPeer();
     const humans = peers.sort((a, b) => (a.peer < b.peer ? -1 : 1)).map((p) => ({ name: shownName(p.name, 'Fahrer'), carId: carById(p.car) ? p.car : 'kz-raijin', paint: expandPaint(p.paint), own: p.me ? save.own(p.car) || undefined : { stars: carById(p.car)?.stars || 3, up: { top: 8, acc: 8, han: 8, nit: 8 } }, remote: !p.me, peer: p.peer, device: 'kb' }));
-    meta = { kind: 'online', carId: humans.find((h) => !h.remote)?.carId, cfgUsed: null };
+    meta = { kind: 'online', carId: humans.find((h) => !h.remote)?.carId, cfgUsed: null, seq: cfg.seq || 1, startAt: performance.now(), done: false };
     const c = { trackId: cfg.trackId, mode: cfg.mode, laps: cfg.laps, bots: net.host ? cfg.bots : 0, difficulty: 'normal', humans, online: true, seed: cfg.seed, remoteBots: net.host ? 0 : cfg.bots };
     meta.cfgUsed = c;
     launch(c);
     net.set({ phase: 'race', st: null, hits: [] });
   }
   function syncOnline(dt) {
-    if (!race || meta?.kind !== 'online' || !net.lobby) return;
+    if (!race || meta?.kind !== 'online' || meta.done) return;
+    const now = performance.now();
+    // the room was closed (the host left): handled like the host leaving
+    if (!net.lobby) { const h = race.entrants.find((e) => e.remote && e.isHost && !e.left); if (h) peerLeft(h, 'left'); else abortOnline('room'); return; }
     const meE = race.humans()[0]; if (!meE) return;
     net.sendCar(meE.car, meE);
     if (net.host) net.sendBots(race.entrants.filter((e) => e.bot));
     const peers = net.others();
     for (const e of race.entrants) {
-      if (!e.remote) continue;
+      if (!e.remote || e.mirror != null || e.left) continue;
       const p = peers.find((x) => x.peer === e.peer);
-      if (!p) { e.mesh.visible = false; continue; }
-      // only a new update replaces the state; in between the car drives on with it (race.js, applyRemote)
-      if (p.st === e.netSrc) continue;
-      e.netSrc = p.st;
-      const st = decodeState(p.st);
-      if (st) { e.netState = st; e.progress = st.progress; e.lap = st.lap; if (st.finished && !e.finished) { e.finished = true; e.finishT = st.finishT; } }
+      if (p) {
+        e.isHost = !!p.host;
+        if (p.bye === meta.seq) { peerLeft(e, 'left'); continue; }
+        // only a new update adds a state; the car is shown from the buffer in between (game/netinterp.js)
+        if (p.st !== e.netSrc) {
+          e.netSrc = p.st;
+          const st = decodeState(p.st);
+          if (st) {
+            (e.track ||= new RemoteTrack()).push(st, p.ts, now);
+            e.netState = st; e.progress = st.progress; e.lap = st.lap; e.heardAt = now;
+            if (st.finished && !e.finished) { e.finished = true; e.finishT = st.finishT; }
+          }
+        }
+        e.mesh.visible = true;
+      } else e.mesh.visible = false;
+      watchPeer(e, p, now);
     }
+    if (meta.done) return;
     // guests mirror the host's bots as remote cars
     if (!net.host) {
       const hp = net.hostPeer();
@@ -274,7 +295,7 @@ export function mount(root, ctx = {}) {
       for (const b of bots) {
         let e = race.entrants.find((x) => x.mirror === k);
         if (!e) { const car = CARS[(k * 17 + 5) % CARS.length]; e = race.addEntrant({ name: 'Bot ' + (k + 1), carId: car.id, isHuman: false, remote: true }); e.remote = true; e.car.remote = true; e.mirror = k; e.car.place(race.track.startS, 0, 0); }
-        if (b !== e.netSrc) { e.netSrc = b; const st = decodeState(b.concat([0])); e.netState = st; e.progress = st.progress; e.lap = st.lap; e.finished = st.finished; }
+        if (b !== e.netSrc) { e.netSrc = b; const st = decodeState(b.concat([0])); (e.track ||= new RemoteTrack()).push(st, hp.ts, now); e.netState = st; e.progress = st.progress; e.lap = st.lap; e.finished = st.finished; }
         k++;
       }
     }
@@ -282,6 +303,85 @@ export function mount(root, ctx = {}) {
     const myPeer = net.myPeer();
     for (const h of net.takeHits(myPeer)) meE.car.crash('knockdown', null, h.dir);
     if (net.host) race.entrants.filter((e) => e.bot).forEach((e, i) => { for (const h of net.takeHits('bot' + i)) e.car.crash('knockdown', null, h.dir); });
+    ownConnection(now);
+  }
+
+  // a player who is gone or silent: a countdown, then out of the race. A player who has not sent a
+  // car yet may still be loading the track (slow device): it gets LOAD_MS before it counts as silent.
+  function watchPeer(e, p, now) {
+    const silent = !p || (e.heardAt ? now - e.heardAt > SILENT_MS : now - meta.startAt > LOAD_MS);
+    if (!silent) {
+      if (e.lostAt) { e.lostAt = 0; huds[0]?.note(`${e.name} ist wieder da`, '#3fd18b'); netStatus(); }
+      return;
+    }
+    // left on purpose: "bye" in the last presence
+    if (!p && net.departed().some((x) => x.peer === e.peer && x.bye === meta.seq)) { peerLeft(e, 'left'); return; }
+    if (!e.lostAt) e.lostAt = now;
+    if (now - e.lostAt > RECONNECT_MS) peerLeft(e, p ? 'lost' : 'left');
+    else netStatus();
+  }
+
+  // a player left the race (on purpose or for good): out of the race; the last one left wins
+  function peerLeft(e, why) {
+    if (e.left || meta.done) return;
+    e.left = true; e.out = true; e.lostAt = 0;
+    e.mesh.visible = false;
+    huds[0]?.note(why === 'lost' ? `${e.name}: Verbindung verloren` : `${e.name} hat das Rennen verlassen`, '#ff6a5a');
+    netStatus();
+    const others = race.entrants.filter((x) => x.remote && x.isHuman && x.mirror == null && !x.left);
+    // without the host the room and its bots are gone: with more players the race ends without result
+    if (e.isHost && others.length) { abortOnline('host'); return; }
+    if (!others.length) forfeitWin(why);
+  }
+
+  // the other player(s) left: the one who stays wins, the race ends at once
+  function forfeitWin(why) {
+    if (meta.done) return;
+    meta.forfeit = { why };
+    netStatus('');
+    if (race.phase !== 'done') race.makeResults();
+  }
+
+  // the race can not go on (host gone with more players, own connection lost): no result
+  function abortOnline(why) {
+    if (meta.done) return;
+    meta.done = true;
+    netStatus('');
+    ui.toast(why === 'self' ? 'Deine Verbindung kam nicht zurück. Das Rennen wird nicht gewertet.'
+      : why === 'host' ? 'Der Gastgeber hat das Rennen verlassen. Das Rennen ist beendet und wird nicht gewertet.'
+        : 'Der Online-Raum wurde geschlossen. Das Rennen ist beendet und wird nicht gewertet.');
+    net.leave().then(() => net.emit());
+    disposeRace(); backToMenu(); ui.go('online', {}, false);
+  }
+
+  function ownConnection(now) {
+    if (net.connected()) { if (meta.selfLostAt) { meta.selfLostAt = 0; netStatus(); } return; }
+    if (!meta.selfLostAt) meta.selfLostAt = now;
+    if (now - meta.selfLostAt > RECONNECT_MS) abortOnline('self'); else netStatus();
+  }
+
+  // the connection line in the HUD: own connection first, then the players who are gone
+  function netStatus(text) {
+    if (!huds[0]) return;
+    if (text === undefined) {
+      const now = performance.now(), left = (t) => Math.max(0, Math.ceil((RECONNECT_MS - (now - t)) / 1000));
+      if (meta?.selfLostAt) text = `Deine Verbindung ist unterbrochen. Neuer Versuch … ${left(meta.selfLostAt)} s`;
+      else {
+        const gone = race?.entrants.filter((x) => x.remote && x.isHuman && x.lostAt && !x.left) || [];
+        text = gone.length ? gone.map((x) => `${x.name}: Verbindung unterbrochen, warte ${left(x.lostAt)} s`).join(' · ') : '';
+      }
+    }
+    huds[0].status?.(text);
+  }
+
+  // leaving a running online race on purpose: the others learn it at once
+  async function leaveOnline() {
+    if (meta?.kind !== 'online' || meta.done) return;
+    meta.done = true;
+    const seq = meta.seq;
+    disposeRace(); backToMenu(); ui.go('online', {}, false);
+    await net.bye(seq);
+    net.emit();
   }
 
   // ---------- race events: sound, rumble, hud ----------
@@ -351,7 +451,21 @@ export function mount(root, ctx = {}) {
       rw.xp = base.xp;
       canAgain = save.runsLeft(d) > 0 && save.fuel(meta.carId).n > 0;
     } else if (meta.kind === 'quick') { rw.credits = Math.round(base.credits * 0.5 / 10) * 10; rw.xp = Math.round(base.xp * 0.7); }
-    else if (meta.kind === 'online') { rw.credits = Math.round(base.credits * 0.7 / 10) * 10; rw.xp = base.xp; save.stat('online', 1); canAgain = false; net.set({ phase: 'lobby', ready: !net.host ? false : true }); }
+    else if (meta.kind === 'online') {
+      meta.done = true;
+      if (meta.forfeit) {
+        // the other player left: rewards like a win, as far as the race got (no cheap wins by leaving at once)
+        const me = race?.humans()[0];
+        const full = Math.max(1, (race?.track?.len || 1) * Math.max(1, res.laps || 1));
+        const f = clamp((me?.progress || 0) / full, 0.25, 1);
+        const win = raceRewards(res, { ...p, place: 1 }, ev, car?.cls);
+        rw.credits = Math.round(win.credits * 0.7 * f / 10) * 10; rw.xp = Math.round(win.xp * f);
+        title = 'Du hast gewonnen!';
+        rw.forfeit = meta.forfeit.why === 'lost' ? 'Dein Gegner hat die Verbindung verloren und ist nicht zurückgekommen.' : 'Dein Gegner hat das Rennen verlassen.';
+      } else { rw.credits = Math.round(base.credits * 0.7 / 10) * 10; rw.xp = base.xp; }
+      save.stat('online', 1); canAgain = false;
+      if (net.lobby) net.set({ phase: 'lobby', ready: !net.host ? false : true });
+    }
     else if (meta.kind === 'split') { rw.xp = Math.round(base.xp * 0.4); }
     // time trial record
     if (res.mode === 'timeattack' && p.time && p.time < 1e5) {
@@ -379,11 +493,13 @@ export function mount(root, ctx = {}) {
     const sm = save.summary();
     lb.submitOx?.({ stars: sm.stars, cars: sm.cars, level: sm.level }, app.playerName());
     // results screen over the frozen race
-    if (meta.kind === 'escape' || res.mode === 'escape') title = p.busted ? 'Erwischt!' : 'Entkommen!';
-    if (res.mode === 'pursuit') title = `${p.takedowns} von ${p.suspects} gestellt`;
-    if (res.mode === 'knockdown') title = `${st.kd} Knockdowns`;
-    if (res.mode === 'drift') title = `${p.driftScore.toLocaleString('de-CH')} Punkte`;
-    if (res.mode === 'timeattack') title = p.time && p.time < 1e5 ? 'Zeit: ' + new Intl.NumberFormat('de-CH', { minimumFractionDigits: 3 }).format(p.time) + ' s' : 'Zeitangriff';
+    if (meta.forfeit) { /* title set above */ } else if (meta.kind === 'escape' || res.mode === 'escape') title = p.busted ? 'Erwischt!' : 'Entkommen!';
+    if (!meta.forfeit) {
+      if (res.mode === 'pursuit') title = `${p.takedowns} von ${p.suspects} gestellt`;
+      if (res.mode === 'knockdown') title = `${st.kd} Knockdowns`;
+      if (res.mode === 'drift') title = `${p.driftScore.toLocaleString('de-CH')} Punkte`;
+      if (res.mode === 'timeattack') title = p.time && p.time < 1e5 ? 'Zeit: ' + new Intl.NumberFormat('de-CH', { minimumFractionDigits: 3 }).format(p.time) + ' s' : 'Zeitangriff';
+    }
     state = 'results';
     for (const h of huds) h.el.style.display = 'none';
     ui.stack = [];
@@ -391,8 +507,21 @@ export function mount(root, ctx = {}) {
   }
 
   // ---------- pause ----------
+  // online races do not stop: a small menu over the running race, to drive on or to leave
+  function onlineMenu(on) {
+    if (!on) { pauseEl?.remove(); pauseEl = null; ui.modalEl = null; paused = false; return; }
+    if (pauseEl) return;
+    pauseEl = document.createElement('div'); pauseEl.className = 'ox-ov';
+    pauseEl.innerHTML = `<div class="ox-panel ox-modal" role="dialog" aria-label="Online-Rennen" style="min-width:calc(var(--u)*40)"><h2>Online-Rennen</h2><p class="ox-dim" style="margin:0;font-size:calc(var(--u)*1.3)">Das Rennen läuft weiter.</p><button class="ox-btn pri" data-p="go">Weiterfahren</button><button class="ox-btn" data-p="leave">Rennen verlassen</button><p class="ox-dim" style="font-size:calc(var(--u)*1.2);margin:0">Wer verlässt, bekommt keine Belohnung. Bleibt danach nur ein Fahrer übrig, gewinnt er.</p></div>`;
+    root.appendChild(pauseEl);
+    pauseEl.querySelector('button').focus();
+    pauseEl.addEventListener('click', (e) => { const b = e.target.closest('[data-p]'); if (!b) return; if (b.dataset.p === 'go') onlineMenu(false); else { onlineMenu(false); leaveOnline(); } });
+    ui.modalEl = pauseEl; pauseEl.cancel = () => onlineMenu(false);
+    paused = true;
+  }
   function pause(on) {
-    if (!race || state !== 'race' || meta?.kind === 'online' && on) { if (meta?.kind === 'online' && on) ui.toast('Online-Rennen laufen weiter'); return; }
+    if (race && state === 'race' && meta?.kind === 'online') { onlineMenu(on); return; }
+    if (!race || state !== 'race') return;
     paused = on;
     if (on) {
       pauseEl = document.createElement('div'); pauseEl.className = 'ox-ov';
@@ -455,7 +584,16 @@ export function mount(root, ctx = {}) {
           }
           return r;
         });
-        if (paused) {
+        if (paused && meta?.kind === 'online') {
+          // online: the menu is open, the race goes on (own car without input)
+          const m = input.menu(dt); ui.nav(m);
+          if (inputs.some((x) => x.pauseTap)) pause(false);
+          const idle = inputs.map(() => ({ steer: 0, throttle: 0, brake: false, drift: false, nitroTap: false, camTap: false, back: false, respawnTap: false, pauseTap: false, gasHeld: false }));
+          race.update(dt, idle);
+          syncOnline(dt);
+          if (race) { race.renderFrame(dt, renderer); hum.forEach((e, i) => huds[i]?.update(dt, e.camera)); }
+          net.flush();
+        } else if (paused) {
           const m = input.menu(dt); ui.nav(m);
           if (inputs.some((x) => x.pauseTap)) pause(false);
         } else {
@@ -463,9 +601,11 @@ export function mount(root, ctx = {}) {
           hum.forEach((e, i) => { const r = inputs[i]; if (r.camTap) e.chase.cycle(); e.lookBack = r.back; });
           race.update(dt, inputs);
           syncOnline(dt);
-          race.renderFrame(dt, renderer);
-          hum.forEach((e, i) => huds[i]?.update(dt, e.camera));
-          sound(dt, hum, inputs);
+          if (race) {
+            race.renderFrame(dt, renderer);
+            hum.forEach((e, i) => huds[i]?.update(dt, e.camera));
+            sound(dt, hum, inputs);
+          }
           net.flush();
         }
       }
@@ -519,11 +659,12 @@ export function mount(root, ctx = {}) {
 
   return {
     unmount() {
+      theme.release();
       alive = false;
       cancelAnimationFrame(raf);
       ac.abort(); ro.disconnect();
       profile.off(onName);
-      try { net.leave(); } catch { /* gone */ }
+      try { if (meta?.kind === 'online' && state === 'race' && !meta.done) net.byeNow?.(meta.seq); else net.leave(); } catch { /* gone */ }
       disposeRace();
       try { garage?.dispose(); } catch (e) { console.warn(e); }
       try { renderer?.dispose(); } catch (e) { console.warn(e); }

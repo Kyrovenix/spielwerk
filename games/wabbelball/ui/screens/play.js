@@ -215,7 +215,7 @@ export function trainingHud(app, { drill, id }) {
 // ---------- results ----------
 export function resultsScreen(app, R) {
   const p = app.data, S = R.sum, me = R.me, opp = 1 - me, RT = T.results;
-  const title = R.local ? RT.winner(R.names[S.winner]) : R.won ? RT.win : RT.lose;
+  const title = R.forfeit ? RT.forfeitWin : R.local ? RT.winner(R.names[S.winner]) : R.won ? RT.win : RT.lose;
   const left = R.local ? 0 : me, right = 1 - left;
   const scoreText = S.setScores.length > 1 ? `${S.sets[left]} : ${S.sets[right]}` : `${S.score[left]} : ${S.score[right]}`;
   const setLine = S.setScores.length > 1 ? S.setScores.map((x) => `${x[left]}:${x[right]}`).join(' · ') : '';
@@ -247,12 +247,21 @@ export function resultsScreen(app, R) {
     }, '', 'heart');
   }
   const body = h('div', null,
-    h('div', { class: 'wb-res-head' }, h('h2', { class: 'wb-h', text: title }), h('div', { class: 'wb-score', text: scoreText }), setLine ? h('div', { class: 'wb-dimtxt', text: setLine }) : null,
-      h('div', { class: 'wb-dimtxt wb-small', text: `${T.modes[R.setup.modeId]?.name} · ${rulesLabel(R.setup.rules)}` })),
+    h('div', { class: 'wb-res-head' }, h('h2', { class: 'wb-h', text: title }),
+      R.forfeit ? h('p', { class: 'wb-res-why', role: 'status', text: R.forfeit.why === 'lost' ? RT.forfeitLost : RT.forfeitLeft }) : null,
+      h('div', { class: 'wb-score', text: scoreText }), setLine ? h('div', { class: 'wb-dimtxt', text: setLine }) : null,
+      h('div', { class: 'wb-dimtxt wb-small', text: `${T.modes[R.setup.modeId]?.name} · ${rulesLabel(R.setup.rules)}` }),
+      R.forfeit && R.forfeit.progress < 1 ? h('div', { class: 'wb-dimtxt wb-small', text: RT.forfeitNote }) : null),
     h('div', { class: 'wb-cols' },
       h('div', null, h('div', { class: 'wb-panel' }, h('h3', { text: RT.stats }), cmp), h('div', { class: 'wb-panel' }, facts)),
       h('div', null, xp, ...extra)));
-  const foot = [
+  // the other player left: search a new one, play again (same room or a new one) or the main menu
+  const foot = R.forfeit ? [
+    R.replay ? button(RT.replay, () => app.playReplay(R.replay), '', 'replays') : null, favBtn,
+    button(RT.mainMenu, () => app.toMenu()),
+    button(RT.playAgain, () => app.onlineAgain('room')),
+    button(RT.searchNew, () => app.onlineAgain('search'), 'wb-pri', 'play', { 'data-autofocus': '' }),
+  ].filter(Boolean) : [
     R.replay ? button(RT.replay, () => app.playReplay(R.replay), '', 'replays') : null, favBtn,
     button(RT.menu, () => app.toMenu()),
     button(RT.again, () => app.rematch(), 'wb-pri', 'play', { 'data-autofocus': '' }),

@@ -18,6 +18,7 @@ import { Sound } from './audio.js';
 import { css as CSS, html as HTML } from './ui.js';
 import { lb, profile } from '../../shared/net.js';
 import { navMove, currentPad, padLabel } from '../../shared/gamepad.js';
+import { useTheme } from '../../shared/ui/theme.js';
 
 export const QUALITY = {
   low: { label: 'Niedrig', desc: 'Ohne Schatten und Leuchten, geringere Auflösung. Für Tablets und Handys.', low: true, shadows: false, shadowSize: 0, shadowRange: 0, pr: 0.85, maxPr: 1.25, bloom: false, particles: 300 },
@@ -76,6 +77,8 @@ export function mount(root, ctx = {}) {
   style.textContent = CSS;
   document.head.appendChild(style);
   root.classList.add('mm');
+  // Spielwerk's shared game look (shared/ui/theme.js) with this game's own accent colour
+  const theme = useTheme(root, { accent: '#ffb627', accentInk: '#231600' });
   root.innerHTML = HTML;
   const $ = (id) => root.querySelector('#' + id);
   const later = (fn, ms) => setTimeout(() => { if (alive) fn(); }, ms);
@@ -896,6 +899,7 @@ export function mount(root, ctx = {}) {
 
   return {
     unmount() {
+      theme.release();
       writeSave();
       noteBest();
       alive = false;

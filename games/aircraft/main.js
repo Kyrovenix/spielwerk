@@ -21,6 +21,7 @@ import { TEMPLATES, buildTemplate } from './templates.js';
 import { css as CSS, esc, fmt, fmtCr, fmtKg, fmtSpeed, fmtDist, fmtDur, fmtClock, ICON } from './ui.js';
 import { lb, profile } from '../../shared/net.js';
 import { renderIcons } from './models.js';
+import { useTheme } from '../../shared/ui/theme.js';
 
 const DEF = { quality: null, vol: 0.7, engVol: 0.8, fov: 65, mouseSens: 1, invertMouse: false, invertPad: false, keyResponse: 3.2, mouseCenter: 0.6, bindings: null, lastMode: null, timeFlow: 1, showFps: false, touch: null };
 
@@ -32,6 +33,8 @@ export function mount(root, ctx = {}) {
   style.textContent = CSS;
   document.head.appendChild(style);
   root.classList.add('aa');
+  // Spielwerk's shared game look (shared/ui/theme.js) with this game's own accent colour
+  const theme = useTheme(root, { accent: '#ffd23a', accentInk: '#201800' });
   root.innerHTML = `<canvas class="aa-gl" id="aa-gl" tabindex="0"></canvas><canvas class="aa-hud" id="aa-hud" hidden></canvas>
     <div id="aa-layer"></div><div class="aa-toasts" id="aa-toasts"></div>
     <div class="aa-loading" id="aa-loading"><div><b class="aa-logo" style="font-size:42px">Aircraft<span>Assembly</span></b><span class="dim" id="aa-load-t">Wird geladen …</span><div class="aa-bar"><i id="aa-load-b" style="width:5%"></i></div></div></div>`;
@@ -1114,6 +1117,7 @@ export function mount(root, ctx = {}) {
 
   return {
     unmount() {
+      theme.release();
       if (G.flight) { try { endFlight(false, true); } catch { /* ignore */ } }
       if (G.career) saveGame(true);
       alive = false;

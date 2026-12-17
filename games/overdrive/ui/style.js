@@ -184,6 +184,7 @@ export const CSS = `
 .ox-hud .warn{position:absolute;left:50%;top:40%;transform:translateX(-50%);padding:calc(var(--u)*1) calc(var(--u)*2.4);background:rgba(255,40,30,.85);font:italic 900 calc(var(--u)*2.6*var(--h))/1 'Saira';text-transform:uppercase;clip-path:polygon(calc(var(--u)*1.2) 0,100% 0,calc(100% - var(--u)*1.2) 100%,0 100%)}
 .ox-hud .tag{position:absolute;transform:translate(-50%,-100%);font:italic 800 calc(var(--u)*1.25*var(--h))/1 'Saira';text-transform:uppercase;white-space:nowrap;text-shadow:0 1px 6px #000;color:#fff}
 .ox-hud .tag i{font-style:normal;color:var(--gold);margin-right:calc(var(--u)*.5)}
+.ox-hud .netmsg{position:absolute;left:50%;top:calc(var(--u)*9*var(--h));transform:translateX(-50%);max-width:80%;padding:calc(var(--u)*.7) calc(var(--u)*1.6);border-radius:calc(var(--u)*1);background:rgba(8,10,16,.82);border:1px solid rgba(255,59,31,.55);font:700 calc(var(--u)*1.35*var(--h))/1.3 Archivo,sans-serif;color:#fff;text-align:center}
 .ox-hud .fin{position:absolute;left:0;right:0;top:34%;text-align:center;font:italic 900 calc(var(--u)*9*var(--h))/1 'Saira';text-transform:uppercase;text-shadow:0 4px 30px rgba(0,0,0,.6);animation:oxCount 3s forwards}
 .ox-hud .who{position:absolute;left:calc(var(--u)*2.4*var(--h));top:calc(var(--u)*10*var(--h));font:italic 800 calc(var(--u)*1.4*var(--h))/1 'Saira';color:var(--pc,#fff);text-transform:uppercase}
 .ox-hud .fps{position:absolute;right:calc(var(--u)*1);bottom:calc(var(--u)*.6);font:600 calc(var(--u)*1.1)/1 'Archivo';color:#9fd2ff}

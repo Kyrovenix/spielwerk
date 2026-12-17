@@ -36,7 +36,7 @@ export const GAMES = [
     playHint: 'Tastatur, Controller oder Touch. Zu zweit an einem Gerät oder online.',
     tagline: 'Zwei Wabbel, ein Netz, ein Ball: Schlag ihn so über das Netz, dass er drüben im Sand landet. Mit fein abgestimmter Ballphysik, fünf Computergegnern, Mehrspieler an einem Gerät und online, und sechs Stränden vom frühen Morgen bis in die Nacht.',
     tags: ['Sport', 'Volleyball', '2.5D', 'Physik', 'Mehrspieler', 'Online', 'KI', 'Controller', 'Touch', 'Bestenliste', 'Erfolge'],
-    accent: '#22c3b5',
+    accent: '#ff7a59',
     desc: [
       'Jede Seite darf den Ball höchstens dreimal berühren, dann muss er hinüber. Der Ball fliegt immer mit gleicher Kraft von der Stelle weg, an der er die Figur trifft: von unten mit dem Kopf steil nach oben, seitlich flach übers Netz, im Sprung steil nach unten. Netz, Netzkante und Seitennetze werfen ihn zurück. Die Physik läuft mit festem Takt, auf jedem Bildschirm gleich schnell.',
       'Gegen den Computer spielst du gegen fünf Stufen von Anfänger bis Experte, jede mit eigenem Spielstil: Allrounder, Angreifer, Abwehrspieler, Taktiker oder Netzspieler. Die KI sieht den Ball mit Reaktionszeit, rechnet seine Flugbahn wirklich aus und macht Fehler wie ein Mensch, nur seltener, je stärker sie ist. Zu zweit teilt ihr euch eine Tastatur, zwei Controller oder ein Tablet. Online spielst du in privaten Räumen mit Code oder lässt dir einen Gegner suchen.',
@@ -82,6 +82,7 @@ export const GAMES = [
     genre: 'Simulation',
     isNew: true,
     playHint: 'Maus und Tastatur. Am besten im Kinomodus oder im Vollbild. Klick ins Bild, damit die Maus die Kamera steuert.',
+    needs: 'kbm', // no touch controls: a device without mouse and keyboard gets a message (portal/compat.js)
     tagline: 'Übernimm Onkel Bernds Garage, schraub jeden PC Schraube für Schraube auseinander, finde das kaputte Teil, bau Wunsch-PCs, mod Gehäuse und mach dich mit eigenem Laden, Team und Lounge zum besten PC-Laden der Stadt.',
     tags: ['Simulation', 'Aufbau', '3D', 'Ego-Perspektive', 'PC-Bau', 'Reparieren', 'Laden', 'Gemütlich', 'Bestenliste'],
     accent: '#f2a33a',
@@ -294,7 +295,7 @@ export const GAMES = [
     isNew: false,
     tagline: 'Zeitfahren mit Loopings, Wallrides und Eis. 13 Strecken, jeden Tag eine neue und eine Werkstatt für deine eigenen.',
     tags: ['Rennspiel', '3D', 'Zeitfahren', 'Streckeneditor', 'Controller', 'Touch'],
-    accent: '#2456ff',
+    accent: '#3d6bff',
     desc: [
       'Fahr gegen die Uhr und gegen deinen eigenen Ghost. Jede Strecke hat Bronze, Silber, Gold und die Autor-Medaille. Checkpoints zeigen dir sofort, ob du schneller bist als bei deiner Bestzeit.',
       'Die Tagesstrecke wird jeden Tag neu gebaut und ist für alle gleich. In der Werkstatt steckst du aus Kurven, Loopings, Sprüngen und Hindernissen eigene Strecken zusammen und teilst sie mit allen auf dieser Seite.',

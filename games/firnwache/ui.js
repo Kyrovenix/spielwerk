@@ -14,8 +14,8 @@ export const css = `
 /* overlays */
 .fw .fw-layer { position: absolute; inset: 0; display: flex; padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); overflow-y: auto; }
 .fw .fw-layer.dim { background: rgba(5, 8, 12, 0.55); }
-.fw .fw-card { background: var(--fw-glass); border: 1px solid var(--fw-line); border-radius: 14px; padding: 22px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 24px 60px rgba(0,0,0,0.35); }
-.fw .fw-btn { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; border: 1px solid var(--fw-line); border-radius: 10px; padding: 12px 15px; background: rgba(255,255,255,0.06); cursor: pointer; font-weight: 650; font-size: 15px; text-align: left; transition: background-color .12s, transform .12s; }
+.fw .fw-card { background: var(--fw-glass); border: 1px solid var(--fw-line); border-radius: var(--swg-r-xl, 22px); padding: 22px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 24px 60px rgba(0,0,0,0.35); }
+.fw .fw-btn { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; border: 1px solid var(--fw-line); border-radius: var(--swg-r-m, 14px); padding: 12px 15px; background: rgba(255,255,255,0.06); cursor: pointer; font-weight: 650; font-size: 15px; text-align: left; transition: background-color .12s, transform .12s; }
 .fw .fw-btn:hover { background: rgba(255,255,255,0.12); }
 .fw .fw-btn:focus-visible, .fw input:focus-visible, .fw .fw-seg button:focus-visible { outline: 3px solid var(--fw-accent); outline-offset: 2px; }
 .fw .fw-btn.primary { background: var(--fw-accent); border-color: transparent; color: #1a0d05; }

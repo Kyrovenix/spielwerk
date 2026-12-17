@@ -108,6 +108,8 @@ export function validate(raw) {
   o.history = Array.isArray(r.history) ? r.history.slice(0, HISTORY).filter((h) => h && typeof h === 'object').map((h) => ({
     date: int(h.date, 0, 9e15, 0), kind: pick(h.kind, ['ai', 'local', 'online'], 'ai'), mode: pick(h.mode, ids(MODES), 'standard'), opp: str(h.opp, 24, ''), level: str(h.level, 12, ''),
     score: [int(h.score?.[0], 0, 999, 0), int(h.score?.[1], 0, 999, 0)], sets: [int(h.sets?.[0], 0, 9, 0), int(h.sets?.[1], 0, 9, 0)], won: bool(h.won, false), side: int(h.side, 0, 1, 0), map: pick(h.map, ids(MAPS), 'classic'),
+    // online match ended because a player left: 'opp' (the other one, we won) or 'self'
+    ...(h.forfeit === 'opp' || h.forfeit === 'self' ? { forfeit: h.forfeit } : {}),
   })) : [];
   o.tutorialDone = bool(r.tutorialDone, false);
   o.flags = { favReplay: bool(r.flags?.favReplay, false), seenUnlocks: Array.isArray(r.flags?.seenUnlocks) ? r.flags.seenUnlocks.filter((x) => typeof x === 'string').slice(0, 200) : [] };

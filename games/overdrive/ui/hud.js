@@ -69,6 +69,12 @@ export class HUD {
     const c = this.r.center; c.textContent = text; c.style.color = color;
     c.classList.remove('pop'); void c.offsetWidth; if (pop) c.classList.add('pop');
   }
+  // connection line (online): own connection or players who are gone, with a countdown
+  status(text) {
+    if (!this.netEl) { this.netEl = document.createElement('div'); this.netEl.className = 'netmsg'; this.netEl.setAttribute('role', 'status'); this.el.appendChild(this.netEl); }
+    this.netEl.hidden = !text;
+    if (text && this.netEl.textContent !== text) this.netEl.textContent = text;
+  }
   banner(text, color = '#fff') {
     const b = document.createElement('div'); b.className = 'fin'; b.textContent = text; b.style.color = color;
     this.el.appendChild(b); setTimeout(() => b.remove(), 3200);

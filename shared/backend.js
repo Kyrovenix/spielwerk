@@ -511,6 +511,7 @@ function roomApi({ rtdb, R }) {
   // connection came back.
   function handle({ listRef, entry, me, host, max, write, onLeave, extra = {} }) {
     const peers = new Map(); // key -> presence
+    const gonePeers = new Map(); // key -> { presence, at } of a peer that just left (its last word, e.g. "bye")
     const cbs = new Set(), goneCbs = new Set();
     let timer = 0, left = false, last = '', wasOn = true;
     const notify = () => {
@@ -533,7 +534,17 @@ function roomApi({ rtdb, R }) {
     const offs = [
       R.onChildAdded(listRef, read, cancel),
       R.onChildChanged(listRef, read, cancel),
-      R.onChildRemoved(listRef, (s) => { peers.delete(s.key); notify(); }, cancel),
+      R.onChildRemoved(listRef, (s) => {
+        // keep the last presence for a moment: a player who leaves on purpose says so in it
+        let pr = null;
+        const v = s.val();
+        if (v && typeof v.p === 'string' && v.p.length <= max) { try { pr = JSON.parse(v.p); } catch { pr = null; } }
+        const now = Date.now();
+        for (const [k, x] of gonePeers) if (now - x.at > 60e3) gonePeers.delete(k);
+        gonePeers.set(s.key, { presence: pr && typeof pr === 'object' ? pr : peers.get(s.key) ?? null, at: now });
+        peers.delete(s.key);
+        notify();
+      }, cancel),
       // after a lost connection the entry was removed by the server: write it again
       R.onValue(R.ref(rtdb, '.info/connected'), (s) => {
         const on = s.val() === true;
@@ -553,6 +564,10 @@ function roomApi({ rtdb, R }) {
         return R.set(R.child(entry, 'p'), s).catch((e) => { throw rtdbError(e); });
       },
       peers() { return [...peers].map(([peer, presence]) => ({ peer, presence, sameTab: peer === me, host: peer === '0' && !extra.lobby })); },
+      // is this browser connected to the database right now (false while the connection is lost)
+      connected() { return wasOn; },
+      // peers that left in the last minute, with their last presence
+      departed() { return [...gonePeers].map(([peer, x]) => ({ peer, presence: x.presence, at: x.at })); },
       onPeers(cb) { cbs.add(cb); return () => cbs.delete(cb); },
       onGone(cb) { goneCbs.add(cb); return () => goneCbs.delete(cb); },
       async leave() {

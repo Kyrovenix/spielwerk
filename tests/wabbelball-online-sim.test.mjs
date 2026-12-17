@@ -2,8 +2,11 @@
 // Gastgeber und Gast sind KIs; jeder läuft mit dem echten Code (RoomNet, Session, Vorhersage) in
 // seiner eigenen Bildschleife mit 60 Bildern pro Sekunde. Die Verbindung hat Verzögerung,
 // Schwankungen, einzelne Ausreisser und kurze Aussetzer (wie schlechtes WLAN). Gemessen wird, was
-// der Gast auf dem Bildschirm sieht (Sprünge, Hänger), ob seine Tasten beim Gastgeber ankommen,
-// ob beide exakt dasselbe Match rechnen, und wie viele Daten Firebase ausliefert.
+// beide auf dem Bildschirm sehen (Sprünge, Hänger), ob die Tasten des Gastes im bestätigten Match
+// ankommen, ob beide exakt dasselbe Match rechnen, und wie viele Daten Firebase ausliefert.
+// Seit Protokoll 3 sagen beide Seiten voraus (net/peer.js): Auch der Gastgeber sieht den Gast mit
+// kleinen Korrekturen, dafür sind sie auf beiden Seiten klein. Genaue Vorher-nachher-Zahlen liefert
+// tests/wabbelball-netbench.mjs.
 // Start:  node tests/wabbelball-online-sim.test.mjs            (dauert wenige Sekunden)
 //         node tests/wabbelball-online-sim.test.mjs schlecht    (nur ein Profil, mit allen Zahlen)
 const W = new URL('../games/wabbelball/', import.meta.url).href;
@@ -90,6 +93,8 @@ function makeHub(prof, total) {
             },
             peers() { return [...me.view].map(([p, pr]) => ({ peer: p, presence: pr, sameTab: p === peer, host: !!members.get(p)?.host })); },
             onPeers(cb) { me.cbs.add(cb); return () => me.cbs.delete(cb); },
+            onGone() { return () => {}; },
+            connected() { return true; },
             async leave() { members.delete(peer); for (const o of members.values()) { o.view.delete(peer); notify(o); } },
           };
         },
@@ -99,6 +104,7 @@ function makeHub(prof, total) {
 }
 
 const { Session } = await import(W + 'game/session.js');
+const { Match } = await import(W + 'core/match.js');
 const { AIController } = await import(W + 'core/ai.js');
 const { TICK_RATE } = await import(W + 'core/constants.js');
 
@@ -117,14 +123,9 @@ async function simulate(guestProfile, seconds, seed) {
       store: { save() {} }, audio: { play() {} }, toast() {}, input: { bits: () => 0 },
       startOnline(o) {
         this.online = o;
-        const d = o.driver;
-        if (who === 'host') {
-          const step0 = d.step;
-          d.step = () => { const ev = step0(); const p = d.m.p; rec.truth[d.m.s.tick] = [p.blobs[0].x, p.blobs[0].y, p.blobs[1].x, p.blobs[1].y, p.ball.x, p.ball.y]; rec.authIn[d.m.s.tick] = this.net.auth.cur[1]; return ev; };
-        }
-        this.ses = new Session({ driver: d, map: 'classic', ball: 'classic', cos: o.game.cos, me: o.side, sfx: () => {}, particles: null, calm: false, names: true, onEvent: () => {} });
+        this.ses = new Session({ driver: o.driver, map: 'classic', ball: 'classic', cos: o.game.cos, me: o.side, sfx: () => {}, particles: null, calm: false, names: true, onEvent: () => {} });
       },
-      finishOnline(o) { this.finished = o; }, abandonOnline(t) { this.abandoned = t; }, netState() {},
+      finishOnline(o) { this.finished = o; }, abandonOnline(t) { this.abandoned = t; }, forfeitOnline(o) { this.forfeit = o; }, netState() {},
       frame(dt) {
         if (this.ses) {
           this.ses.frame(dt);
@@ -167,6 +168,18 @@ async function simulate(guestProfile, seconds, seed) {
   loop(H, prof.host); loop(G, prof.guest);
   while (vnow - t0 < total) { runUntil(vnow + 50); await settle(); }
   const dur = (vnow - t0) / 1000, perMin = (x) => x / (dur / 60);
+  // the confirmed match (identical on both sides): positions per step and the keys the guest's side used
+  {
+    const rp = H.net.peer.replay({ title: 'sim' });
+    const m = new Match(rp.rules, { seed: rp.seed });
+    let k = 0, keys = 0;
+    for (let t = 1; t <= H.net.peer.C; t++) {
+      while (k < rp.inputs.length && rp.inputs[k] <= t) { keys = rp.inputs[k + 1]; k += 2; }
+      m.step(keys & 7, (keys >> 3) & 7);
+      rec.truth[t] = [m.p.blobs[0].x, m.p.blobs[0].y, m.p.blobs[1].x, m.p.blobs[1].y, m.p.ball.x, m.p.ball.y];
+      rec.authIn[t] = (keys >> 3) & 7;
+    }
+  }
 
   // the guest's picture: jumps beyond what an object can move in a frame (resets excluded)
   const jumps = (frames, i, vx, vy) => {
@@ -204,7 +217,7 @@ async function simulate(guestProfile, seconds, seed) {
     writes: [tr.writes.host / dur, tr.writes.guest / dur],
     hitches: perMin(hitches),
     hostBlob: jumps(rec.gFrames, 2, 4.5, 16), ownBlob: jumps(rec.gFrames, 4, 4.5, 16), ball: jumps(rec.gFrames, 6, 26, 26),
-    hostView: jumps(rec.hFrames, 4, 4.5, 16),
+    hostView: jumps(rec.hFrames, 4, 4.5, 16), hostOwn: jumps(rec.hFrames, 2, 4.5, 16),
     lost, keyChanges: gr.length, mismatches: G.net.client.mismatches,
   };
 }
@@ -222,14 +235,16 @@ for (const [name, seed] of [['gut', 7], ['wackelig', 8], ['schlecht', 9]]) {
     if (only) console.log(JSON.stringify(r, null, 1));
     ok(r.mismatches === 0, `Gast und Gastgeber rechnen verschieden (${r.mismatches} Fingerabdrücke)`);
     ok(r.lost === 0, `${r.lost} Tastenwechsel des Gastes gingen verloren`);
-    ok(r.mbh < 30, `zu viele Daten: ${f1(r.mbh)} MB pro Stunde`);
-    ok(r.writes[0] < 12 && r.writes[1] < 12, `zu viele Updates: ${r.writes.map(f1).join(' / ')} pro Sekunde`);
+    // Protokoll 3: jeder Tastenwechsel geht sofort raus (KI wechselt sehr oft), sonst alle 150 ms
+    ok(r.mbh < 60, `zu viele Daten: ${f1(r.mbh)} MB pro Stunde`);
+    ok(r.writes[0] < 22 && r.writes[1] < 22, `zu viele Updates: ${r.writes.map(f1).join(' / ')} pro Sekunde`);
     ok(r.hitches < 10, `Spieltakt des Gastes hakt ${f1(r.hitches)} Mal pro Minute`);
     ok(r.hostBlob.over40 < 15 && r.ball.over40 < 5, `Sprünge beim Gast: Gastgeber ${f1(r.hostBlob.over40)}, Ball ${f1(r.ball.over40)} pro Minute über 40 Pixel`);
-    ok(r.ownBlob.over15 < 5, `eigene Figur des Gastes springt ${f1(r.ownBlob.over15)} Mal pro Minute`);
-    ok(r.hostView.over15 === 0, 'Gast springt auf dem Bildschirm des Gastgebers');
+    ok(r.hostView.over40 < 15, `Sprünge beim Gastgeber: Gast ${f1(r.hostView.over40)} pro Minute über 40 Pixel`);
+    // eigene Tasten werden nie verschoben: die eigene Figur springt auf keiner Seite
+    ok(r.ownBlob.over15 < 5 && r.hostOwn.over15 < 5, `eigene Figur springt: Gast ${f1(r.ownBlob.over15)}, Gastgeber ${f1(r.hostOwn.over15)} Mal pro Minute`);
     pass++;
-    results.push(`  ok    ${label} (${f1(r.mbh)} MB/h, ${r.writes.map(f1).join(' / ')} Updates/s, Hänger ${f1(r.hitches)}/min, Sprünge > 40 px: Gastgeber ${f1(r.hostBlob.over40)}/min, Ball ${f1(r.ball.over40)}/min, ${r.keyChanges} Tastenwechsel, Stand ${r.score})`);
+    results.push(`  ok    ${label} (${f1(r.mbh)} MB/h, ${r.writes.map(f1).join(' / ')} Updates/s, Hänger ${f1(r.hitches)}/min, Sprünge > 40 px beim Gast: Gastgeber ${f1(r.hostBlob.over40)}/min, Ball ${f1(r.ball.over40)}/min, beim Gastgeber: Gast ${f1(r.hostView.over40)}/min, ${r.keyChanges} Tastenwechsel, Stand ${r.score})`);
   } catch (e) { fail++; results.push(`  FAIL  ${label}: ${e.stack || e.message}`); }
 }
 console.log(results.join('\n'));

@@ -545,7 +545,7 @@ export class Race {
   renderFrame(dt, renderer) {
     const hum = this.humans();
     for (const e of this.entrants) {
-      if (e.remote && e.netState) applyRemote(e, dt);
+      if (e.remote && (e.track?.ready || e.netState)) applyRemote(e, dt);
       syncCar(e.mesh, e.car, dt);
       if (!e.mesh.visible) continue;
       this.fx.car(e.car, e.mesh, dt);
@@ -611,14 +611,25 @@ export function fitOwn(car, targetRank) {
 }
 const pick = (r, arr) => arr[Math.floor(r() * arr.length)];
 
-// remote cars follow received states smoothly
+// remote cars: shown from the interpolation buffer (game/netinterp.js) when there is one, otherwise
+// (older pages) they follow the newest state smoothly
 function applyRemote(e, dt) {
-  const s = e.netState, c = e.car;
-  const k = 1 - Math.exp(-12 * dt);
-  c.x += (s.x - c.x) * k; c.y += (s.y - c.y) * k; c.z += (s.z - c.z) * k;
-  c.yaw += wrapAngle(s.yaw - c.yaw) * k; c.va = c.yaw; c.speed = s.v; c.nLevel = s.n; c.surfY = s.y;
-  // drive on along the heading until the next update arrives (at most a quarter of a second)
-  if ((s.age = (s.age || 0) + dt) < 0.25) { s.x += Math.sin(s.yaw) * s.v * dt; s.z += Math.cos(s.yaw) * s.v * dt; }
+  const c = e.car;
+  const s = e.track?.ready ? e.track.sample(performance.now()) : null;
+  if (s) {
+    // the buffer is already smooth; a short blend only hides a switch between curve and driving on
+    const far = Math.hypot(s.x - c.x, s.z - c.z) > 12;
+    const k = far ? 1 : 1 - Math.exp(-40 * dt);
+    c.x += (s.x - c.x) * k; c.y += (s.y - c.y) * k; c.z += (s.z - c.z) * k;
+    c.yaw += wrapAngle(s.yaw - c.yaw) * k; c.va = c.yaw; c.speed = s.v; c.nLevel = s.n; c.surfY = s.y;
+  } else {
+    const s0 = e.netState;
+    const k = 1 - Math.exp(-12 * dt);
+    c.x += (s0.x - c.x) * k; c.y += (s0.y - c.y) * k; c.z += (s0.z - c.z) * k;
+    c.yaw += wrapAngle(s0.yaw - c.yaw) * k; c.va = c.yaw; c.speed = s0.v; c.nLevel = s0.n; c.surfY = s0.y;
+    // drive on along the heading until the next update arrives (at most a quarter of a second)
+    if ((s0.age = (s0.age || 0) + dt) < 0.25) { s0.x += Math.sin(s0.yaw) * s0.v * dt; s0.z += Math.cos(s0.yaw) * s0.v * dt; }
+  }
   const pr = c.track.project(c.x, c.z, c.i, {}); c.i = pr.i; c.prevS = c.s; c.s = pr.s; c.d = pr.d;
   c.wheelSpin += c.speed * dt / 0.35;
   c.nx = 0; c.ny = 1; c.nz = 0; c.ground = true;

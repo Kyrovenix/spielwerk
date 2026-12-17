@@ -1,5 +1,11 @@
 # Meme Area: Vorschläge für Soundeffekte und Musik
 
+> **Seit 2026-12-16 ersetzt:** Die Klänge aller Spiele werden gemeinsam neu gestaltet. Für Meme Area gelten
+> jetzt die Astra-Aufträge [07-meme-area](audio-redesign/prompts/07-meme-area.md) (Effekte) und
+> [M4-musik-weitere-spiele](audio-redesign/prompts/M4-musik-weitere-spiele.md) (Musik), Übersicht in
+> [audio-redesign/README.md](audio-redesign/README.md). Sie decken dieselben Ereignisse ab; die
+> Beschreibungen unten bleiben als Hintergrund stehen.
+
 Meme Area braucht keine Audiodateien: Alle Klänge entstehen im Browser (WebAudio, `games/memearea/audio.js`),
 lizenzfrei, ohne Ladezeit. Wer trotzdem eigene, aufwendigere Klänge möchte, kann sie mit einem
 Audio-Modell erzeugen lassen. Die folgenden Beschreibungen sind dafür gedacht; sie passen zum Stil des Spiels

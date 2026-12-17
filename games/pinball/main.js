@@ -13,6 +13,8 @@ import * as store from './save.js';
 import { TABLES, byId } from './tables/index.js';
 import { lb, profile } from '../../shared/net.js';
 import { navMove } from '../../shared/gamepad.js';
+import { AutoQuality } from '../../shared/perf.js';
+import { useTheme } from '../../shared/ui/theme.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -25,6 +27,8 @@ export function mount(root, ctx = {}) {
   style.textContent = CSS;
   document.head.appendChild(style);
   root.classList.add('pb');
+  // Spielwerk's shared game look (shared/ui/theme.js) with this game's own accent colour
+  const theme = useTheme(root, { accent: '#ff3df2', accentInk: '#1a0019' });
   root.innerHTML = HTML;
   const $ = (id) => root.querySelector('#' + id);
   const on = (t, ev, f, o = {}) => t.addEventListener(ev, f, { ...o, signal });
@@ -427,7 +431,7 @@ export function mount(root, ctx = {}) {
     settings(el) {
       on(el.querySelector('#pb-sfx'), 'input', (e) => { set.sfx = +e.target.value; audio.setVolumes(set.sfx, set.music); audio.play('bumper'); persist(); });
       on(el.querySelector('#pb-mus'), 'input', (e) => { set.music = +e.target.value; audio.setVolumes(set.sfx, set.music); persist(); });
-      on(el.querySelector('#pb-q'), 'change', (e) => { set.quality = e.target.value; quality = set.quality === 'auto' ? (coarse ? 'medium' : 'high') : set.quality; renderer.setQuality(quality); layout(); persist(); });
+      on(el.querySelector('#pb-q'), 'change', (e) => { set.quality = e.target.value; quality = set.quality === 'auto' ? (coarse ? 'medium' : 'high') : set.quality; renderer.setQuality(quality); layout(); autoQ.sync(quality); persist(); });
       el.querySelectorAll('[data-skin]').forEach((b) => on(b, 'click', () => { set.skin = b.dataset.skin; renderer.skin = set.skin; persist(); openMenu('settings', menuBack); }));
       el.querySelectorAll('[data-tog]').forEach((b) => on(b, 'click', () => {
         const k = b.dataset.tog;
@@ -608,19 +612,13 @@ export function mount(root, ctx = {}) {
     if (set.showFps) { fps.n++; fps.t += dt; if (fps.t > 0.5) { fps.v = Math.round(fps.n / fps.t); fps.n = 0; fps.t = 0; $('pb-fps').textContent = `${fps.v} fps · ${quality}`; } }
   }
 
-  // automatic quality: drop a level when the frame time stays high
-  function autoQuality(dt) {
-    if (set.quality !== 'auto') return;
-    perf.t += dt; perf.n++; perf.sum += dt;
-    if (perf.t < 4) return;
-    const avg = perf.sum / perf.n;
-    perf = { n: 0, sum: 0, t: 0 };
-    if (avg > 0.024 && quality !== 'low') {
-      quality = quality === 'high' ? 'medium' : 'low';
-      renderer.setQuality(quality);
-      layout();
-    }
-  }
+  // automatic quality (shared/perf.js): only while a ball is in play, after a settling time, over
+  // several seconds, one step at a time, never for a quality chosen by hand
+  const autoQ = new AutoQuality({
+    levels: ['low', 'medium', 'high'], level: quality, enabled: () => set.quality === 'auto',
+    apply: (q) => { quality = q; renderer.setQuality(q); layout(); },
+  });
+  function autoQuality(dt) { autoQ.frame(dt, { playing: mode === 'play' }); }
 
   setTable(table, true);
   $('pb-fps').hidden = !set.showFps;
@@ -637,6 +635,7 @@ export function mount(root, ctx = {}) {
 
   return {
     unmount() {
+      theme.release();
       if (game && (mode === 'play' || mode === 'paused') && game.state !== 'over') { data.tables[table.id].time += playSec; data.totals.time += playSec; }
       store.save(data);
       alive = false;

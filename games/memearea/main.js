@@ -2,6 +2,7 @@
 // everything again (styles, listeners, timers, sounds, the online room, elements).
 // ctx (from the portal): isActive(), activate(), onStart(), intent ('join:<code>' from an invite link).
 import { CSS } from './ui/style.js';
+import { useTheme } from '../../shared/ui/theme.js';
 import { App } from './app.js';
 
 let styleRefs = 0;
@@ -15,6 +16,8 @@ export function mount(root, ctx = {}) {
     document.head.appendChild(styleEl);
   }
   styleRefs++;
+  // Spielwerk's shared game look (shared/ui/theme.js) with this game's own accent colour
+  const theme = useTheme(root, { accent: '#c6ff3a', accentInk: '#132000' });
   let app = null;
   try {
     app = new App(root, {
@@ -30,12 +33,13 @@ export function mount(root, ctx = {}) {
     box.className = 'ma-root';
     box.innerHTML = '<div class="ma-screen" style="justify-content:center;align-items:center;text-align:center"><h2>Meme Area konnte nicht starten.</h2><p>Lade die Seite neu und versuch es nochmal.</p></div>';
     root.appendChild(box);
-    return { unmount() { box.remove(); release(); } };
+    return { unmount() { box.remove(); theme.release(); release(); } };
   }
   return {
     unmount() {
       try { app.destroy(); } catch (e) { console.warn(e); }
       if (globalThis.__maApp === app) delete globalThis.__maApp;
+      theme.release();
       release();
     },
   };

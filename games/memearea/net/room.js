@@ -24,6 +24,7 @@ export const TIMING = {
   hostStale: 26000, // a host this silent is replaced (rules: 25 s)
   hostGone: 7000, // a host without presence for this long is replaced
   absentLobby: 30000, absentGame: 90000, // seats without presence are freed after this
+  alone: 12000, // a running game with fewer than two players present goes back to the lobby after this
   autoStart: 15000, // public lobbies: countdown once enough players are there
   autoWaitTwo: 40000, // two players wait this long before the countdown starts
   tick: 400,
@@ -638,6 +639,13 @@ export class MemeNet {
     await this.announce();
     const players = this.players().length;
     if (this.meta.n !== players && Date.now() - (this.lastN || 0) > 1500) { this.lastN = Date.now(); h.set('meta/n', players).catch(() => {}); }
+    // Everybody else left during a game: one player can not play alone. After a short wait (someone
+    // may only have lost the connection for a moment) the room goes back to the lobby with a
+    // message. Single players who leave do not end the game for the others.
+    if (['create', 'reveal', 'vote', 'results'].includes(st.ph) && players < 2) {
+      if (!this.aloneSince) this.aloneSince = Date.now();
+      if (Date.now() - this.aloneSince > T.alone) { this.aloneSince = 0; await this.backToLobby('few'); return; }
+    } else this.aloneSince = 0;
     switch (st.ph) {
       case 'lobby': {
         if (!this.meta.pub) break;

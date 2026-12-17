@@ -45,6 +45,13 @@ gewinnt, wer die meisten Punkte hat. Spielwerk-Seite: `#memearea`, Einladungslin
 Spieler (Transaktion auf `meta/h`, die Regeln erlauben das nur dann). **Wiederverbinden:** Nach einem
 Neuladen kehrt man auf denselben Platz zurück (Token in `mem/<uid>`, Sitzung im Tab).
 
+**Wenn Spieler gehen (seit 2026-12-16):** Einzelne Abgänge beenden das Spiel nicht; die übrigen spielen
+weiter (Plätze ohne Präsenz werden wie bisher nach 90 s im Spiel freigegeben). Bleibt während einer Runde
+nur noch ein Spieler übrig, wartet der Host 12 s (vielleicht war es nur ein kurzer Verbindungsabbruch) und
+schickt den Raum dann mit der Meldung «Zu wenige Spieler: zurück in der Lobby» zurück
+(`net/room.js`, `TIMING.alone`). Punkte zählen in Meme Area nur innerhalb eines Spiels; es gibt keine
+Bestenliste, die ein Abbruch verfälschen könnte.
+
 ## 3. Datenmodell
 
 **Realtime Database `ma/<code>`** (Code: 6 Zeichen `a-z2-9`, Regeln in `firebase/database.rules.json`):
