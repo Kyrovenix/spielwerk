@@ -1,5 +1,7 @@
 # Sounddesign-Update mit ChatGPT 6.3 Astra – Übersicht
 
+> **Neu (2026-12-17):** Musik macht Suno, siehe [SUNO-MUSIK.md](SUNO-MUSIK.md). Die Aufträge M1–M4 werden **nicht** an Astra gegeben; Astra bekommt nur 00 bis 13.
+
 Stand: 2026-12-16. Alle Klänge der 13 Spiele werden neu gestaltet. Claude hat den Bestand erhoben
 ([AUDIO_INVENTORY.md](AUDIO_INVENTORY.md)), die Richtlinien festgelegt
 ([SOUND_DESIGN_GUIDELINES.md](SOUND_DESIGN_GUIDELINES.md)), die Integration vorbereitet
