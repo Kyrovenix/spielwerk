@@ -1,7 +1,6 @@
 // The template picker: which templates the players get in a round.
 //   - only templates of enabled categories (and animated ones only when allowed)
-//   - in one game, a template comes again only when the pool is used up (then the pool is reset,
-//     oldest first)
+//   - in one game, use up the eligible pool before dealing a fresh set
 //   - templates this device showed recently are less likely (history across games)
 //   - players get different templates (except in the mode "Same Meme")
 //   - each player gets a queue: the first entry plus one per reroll, all different, so a reroll
@@ -42,11 +41,10 @@ function recencyFactor(recent, id) {
 }
 
 // Weighted pick without replacement, balanced over categories.
-function drawOne(pool, taken, eff, recent, rnd) {
+function drawOne(pool, eff, recent, rnd) {
   // group the still free templates by category
   const groups = new Map();
   for (const t of pool) {
-    if (taken.has(t.id)) continue;
     const cs = (t.c || []).filter((c) => (eff.gifOnly ? true : eff.cats.includes(c)));
     if (t.an && eff.cats.includes('gif') && !cs.includes('gif')) cs.push('gif');
     for (const c of cs.length ? cs : ['_']) {
@@ -69,50 +67,68 @@ function drawOne(pool, taken, eff, recent, rnd) {
   return list[ti];
 }
 
-// seats: the participants (strings); perSeat: 1 + rerolls; used: Set of ids used in this game
-// (in order of use, oldest first if it is an array). Returns { as: { seat: [ids] }, reset }.
-export function pickRound({ catalog, eff, seats, perSeat, used = [], recent = [], seed }) {
+// A preference never empties the pool. In particular a small category can be all GIFs,
+// all one subject or even a single picture.
+function prefer(list, test) {
+  const matches = list.filter(test);
+  return matches.length ? matches : list;
+}
+
+// Only the host draws. Persist the unfinished deck in the existing "used" field, so that
+// even a host change in the middle of a second pass keeps the remaining cards intact.
+export function pickRound({ catalog, eff, seats, perSeat, used = [], recent = [], previous = {}, seed }) {
   const rnd = makeRng(seed ?? Math.random());
   const pool = eligible(catalog, eff);
   const rec = recent instanceof Map ? recent : new Map((recent || []).map((id, i) => [id, i]));
-  const usedList = used instanceof Set ? [...used] : (used || []).slice();
-  const usedSet = new Set(usedList);
-  const need = eff.same ? perSeat : seats.length * perSeat;
-  let reset = false;
-  // the templates not used yet in this game come first
-  let taken = new Set(usedSet);
-  const freeCount = pool.filter((t) => !taken.has(t.id)).length;
-  if (freeCount < need) {
-    // pool used up: start again, but keep the most recently used ones out if there is room
-    reset = true;
-    const keep = Math.max(0, Math.min(usedList.length, pool.length - need));
-    taken = new Set(usedList.slice(usedList.length - keep));
-  }
-  const draw = () => {
-    let t = drawOne(pool, taken, eff, rec, rnd);
-    if (!t) { taken = new Set(); t = drawOne(pool, taken, eff, rec, rnd); }
-    if (t) taken.add(t.id);
-    return t ? t.id : null;
-  };
-  const as = {};
-  if (!pool.length) { for (const s of seats) as[s] = []; return { as, reset, empty: true }; }
-  if (eff.same) {
-    const q = [];
-    for (let k = 0; k < perSeat; k++) { const id = draw(); if (id && id !== q[q.length - 1]) q.push(id); }
-    for (const s of seats) as[s] = q.slice();
-  } else {
-    // round-robin over the players, so the first templates of all players are drawn before rerolls
-    for (const s of seats) as[s] = [];
-    for (let k = 0; k < perSeat; k++) {
-      for (const s of seats) {
-        let id = draw();
-        // a tiny pool: never the same template twice in a row in one queue
-        if (id && as[s][as[s].length - 1] === id) id = draw();
-        if (id && !as[s].includes(id)) as[s].push(id);
+  const as = Object.fromEntries(seats.map((s) => [s, []]));
+  if (!pool.length) return { as, reset: false, empty: true };
+  const byId = new Map(pool.map((t) => [t.id, t]));
+  const motif = (id) => byId.get(id)?.motif || id;
+  const taken = new Set([...used].filter((id) => byId.has(id)));
+  const players = eff.same ? seats.slice(0, 1) : seats;
+  const deck = [], dealt = new Set();
+  let last = [...taken].at(-1);
+  let reset = false, slot = 0, animation = 0, offset = 0;
+  // Deal all first choices before reserving any rerolls. Rotate the animation slot
+  // within each block of four so the same seat does not always get the loop.
+  for (let k = 0; k < Math.min(perSeat, byId.size); k++) {
+    // A small category can run out halfway through a row. Continue around the
+    // same deck. Each time a row starts at card zero again, shift the seats by
+    // one so nobody gets the same card twice in their own queue.
+    if (k && slot % byId.size === 0) offset++;
+    for (let j = 0; j < players.length; j++, slot++) {
+      const s = players[(j + offset) % players.length];
+      const q = as[s];
+      if (taken.size === byId.size) { taken.clear(); reset = true; }
+      if (slot >= byId.size) {
+        const id = deck[slot % byId.size];
+        q.push(id);
+        taken.add(id);
+        continue;
       }
+      const available = pool.filter((t) => !dealt.has(t.id));
+      let options = prefer(available, (t) => !taken.has(t.id));
+      // Nobody needs to report which reroll they stopped on. Prefer a different
+      // subject from every slot of this seat's last deal, then the other seats.
+      const prev = Object.values(previous?.[s] || {});
+      const earlier = new Set([...prev, ...q].map(motif));
+      options = prefer(options, (t) => motif(t.id) !== motif(q.at(-1) || prev[0]));
+      options = prefer(options, (t) => !prev.includes(t.id));
+      options = prefer(options, (t) => !earlier.has(motif(t.id)));
+      options = prefer(options, (t) => motif(t.id) !== motif(last));
+      if (slot % 4 === 0) animation = rnd.int(4);
+      const wantAnimation = slot % 4 === animation;
+      options = prefer(options, (t) => !!t.an === wantAnimation);
+      const t = drawOne(options, eff, rec, rnd);
+      q.push(t.id);
+      deck.push(t.id);
+      dealt.add(t.id);
+      taken.add(t.id);
+      last = t.id;
     }
   }
-  return { as, reset };
+  if (eff.same) for (const s of seats.slice(1)) as[s] = as[seats[0]].slice();
+  return { as, reset, nextUsed: [...taken] };
 }
 
 // ids of a round in the order they were used (for the `used` list of the game)

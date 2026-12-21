@@ -2,7 +2,7 @@
 import { h, button, icon, sw, seg, put } from './dom.js';
 import { t, getLang, setLang } from '../i18n.js';
 import { MODES, MODE_IDS } from '../core/settings.js';
-import { drawMeme, drawCredit } from '../render/meme.js';
+import { drawMeme, drawCredit, beginFrame, captionFrame } from '../render/meme.js';
 import { loadTemplate } from '../render/template.js';
 import { ensureFonts } from '../render/fonts.js';
 import { catalogState, entryOf, entryName, creditLine, licenseInfo, sourceUrl } from '../data/catalog.js';
@@ -66,6 +66,16 @@ export function helpDialog(app) {
 }
 
 // ---------- image credits ----------
+function licenseLinks(e, lic) {
+  if (e.up) return null;
+  const url = sourceUrl(e);
+  return [
+    lic.url ? h('a', { href: lic.url, target: '_blank', rel: 'noopener noreferrer', text: lic.label }) : lic.label,
+    url ? [' · ', h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', title: e.s, text: t('credits.commons') })] : null,
+    e.edit ? [h('br'), h('small', { text: e.edit[getLang() === 'en' ? 1 : 0] })] : null,
+  ];
+}
+
 export function creditsDialog(app) {
   const st = catalogState();
   const body = h('div', { style: { display: 'grid', gap: '12px' } });
@@ -75,17 +85,15 @@ export function creditsDialog(app) {
   const grid = h('div', { class: 'ma-credits' });
   const draw = () => {
     const s = q.value.trim().toLowerCase();
-    const hits = list.filter((e) => !s || `${entryName(e, 'de')} ${entryName(e, 'en')} ${e.a || ''} ${e.s || ''}`.toLowerCase().includes(s)).slice(0, 120);
+    const hits = list.filter((e) => !s || `${e.id} ${entryName(e, 'de')} ${entryName(e, 'en')} ${e.a || ''} ${e.s || ''}`.toLowerCase().includes(s));
     grid.replaceChildren(...hits.map((e) => {
       const lic = licenseInfo(e.l, getLang());
-      // animations are film strips: the thumbnail shows the first frame
-      const thumb = e.f ? h('img', { src: new URL(`../tpl/${e.f}`, import.meta.url).href, alt: '', loading: 'lazy', style: e.an ? { objectPosition: 'left top' } : null }) : h('span', { class: 'ma-av', text: '🖼️' });
-      const url = sourceUrl(e);
+      // Use the small, hand-picked still instead of fetching a whole film strip.
+      const thumb = e.f ? h('img', { src: new URL(`../tpl/${e.poster || e.f}`, import.meta.url).href, alt: '', loading: 'lazy', style: { objectFit: 'contain' } }) : h('span', { class: 'ma-av', text: '🖼️' });
       return h('div', null, thumb, h('div', { class: 'ma-credit' },
         h('b', { text: entryName(e, getLang()) }), h('br'),
         e.l === 'own' ? t('credits.own') : e.up ? `${t('credits.community')}${e.a ? `: ${e.a}` : ''}` : e.a || '–', h('br'),
-        !e.up && lic.url ? h('a', { href: lic.url, target: '_blank', rel: 'noopener noreferrer', text: lic.label }) : !e.up ? lic.label : '',
-        url ? [' · ', h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: t('credits.commons') })] : null));
+        licenseLinks(e, lic)));
     }));
   };
   q.addEventListener('input', draw);
@@ -105,11 +113,11 @@ function save(blob, filename) {
 
 // the meme as it is shown (filter of the lobby), drawn into a canvas of w x h
 function renderFrame(ctx, tpl, i, sub, w, hh, opts, credit, overlay) {
+  beginFrame(ctx, tpl, opts.frame);
+  if (overlay) tpl.draw(ctx, i, 0, 0, tpl.w, tpl.h);
+  else drawMeme(ctx, tpl, i, sub.L, tpl.w, tpl.h, opts);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, hh);
-  tpl.draw(ctx, i, 0, 0, w, hh);
   if (overlay) ctx.drawImage(overlay, 0, 0);
-  else { ctx.setTransform(w / tpl.w, 0, 0, hh / tpl.h, 0, 0); drawMeme(ctx, null, 0, sub.L, tpl.w, tpl.h, { ...opts, bg: 'rgba(0,0,0,0)' }); ctx.setTransform(1, 0, 0, 1, 0, 0); }
   if (credit) drawCredit(ctx, w, hh, credit);
 }
 
@@ -123,16 +131,23 @@ export async function downloadDialog(app, { sub, name, rk }) {
   const lic = licenseInfo(e?.l, getLang());
   const creditText = creditLine(e, getLang());
   let withCredit = !!creditText && lic.attribution;
-  const opts = { wrap: false, filter: true, family: !!(app.net?.cfg?.filt || app.save.set.filter) };
+  const picture = captionFrame(tpl, sub.L);
+  // The optional attribution sits below the picture and the last line of text.
+  const exportFrame = () => ({ ...picture, h: picture.h + (withCredit ? Math.max(20, Math.ceil(tpl.w * 0.06)) : 0) });
+  let frame = exportFrame();
+  const opts = { frame, wrap: false, filter: true, family: !!(app.net?.cfg?.filt || app.save.set.filter) };
   // preview
-  const pv = h('canvas', { style: { width: '100%', borderRadius: '12px', background: '#000' } });
-  const k = Math.min(1, 480 / Math.max(tpl.w, tpl.h));
-  pv.width = Math.round(tpl.w * k); pv.height = Math.round(tpl.h * k);
+  const pv = h('canvas', { style: { width: '100%', maxHeight: 'clamp(140px, 100cqh - 365px, 50cqh)', objectFit: 'contain', borderRadius: '12px', background: '#100d19' } });
+  const k = Math.min(1, 480 / Math.max(tpl.w, frame.h));
+  pv.width = Math.round(tpl.w * k); pv.height = Math.round(frame.h * k);
   const pctx = pv.getContext('2d');
   let raf = 0;
   const t0 = performance.now();
-  const paint = (now) => { renderFrame(pctx, tpl, tpl.frameAt(now - t0), sub, pv.width, pv.height, opts, withCredit ? creditText : ''); if (tpl.animated && !app.calm && pv.isConnected) raf = requestAnimationFrame(paint); };
-  paint(performance.now());
+  const paint = (now) => {
+    const i = app.calm ? tpl.still : tpl.frameAt(now - t0);
+    renderFrame(pctx, tpl, i, sub, pv.width, pv.height, opts, withCredit ? creditText : '');
+    if (tpl.animated && !app.calm && pv.isConnected) raf = requestAnimationFrame(paint);
+  };
   const status = h('p', { class: 'ma-note', 'aria-live': 'polite' });
   const base = `memearea-${rk || 'meme'}-${safeName(name)}`;
   const shareOk = (file) => !!navigator.canShare?.({ files: [file] });
@@ -145,12 +160,13 @@ export async function downloadDialog(app, { sub, name, rk }) {
   };
   const png = button(t('dl.png'), async () => {
     png.disabled = true; status.textContent = t('dl.working');
-    const c = h('canvas'); c.width = tpl.w; c.height = tpl.h;
-    renderFrame(c.getContext('2d'), tpl, 0, sub, tpl.w, tpl.h, opts, withCredit ? creditText : '');
+    const c = h('canvas'); c.width = tpl.w; c.height = frame.h;
+    renderFrame(c.getContext('2d'), tpl, tpl.still, sub, tpl.w, frame.h, opts, withCredit ? creditText : '');
     c.toBlob((b) => { png.disabled = false; if (b) done(b, `${base}.png`); else status.textContent = t('dl.fail'); }, 'image/png');
   }, 'pri', 'download');
   const gif = tpl.animated ? button(t('dl.gif'), async () => {
     gif.disabled = true; png.disabled = true;
+    const gifOpts = { ...opts }, credit = withCredit ? creditText : '';
     try {
       // keep the memory small on phones: at most ~8 million pixels over all frames, 480 px on the long side
       let idx = Array.from({ length: tpl.frames }, (_, i) => i);
@@ -160,18 +176,18 @@ export async function downloadDialog(app, { sub, name, rk }) {
         for (let i = 0; i < idx.length; i += 2) { ni.push(idx[i]); nd.push(delays[i] + (delays[i + 1] || 0)); }
         idx = ni; delays = nd;
       }
-      const sc = Math.min(1, 480 / Math.max(tpl.w, tpl.h), Math.sqrt(8e6 / (idx.length * tpl.w * tpl.h)));
-      const w = Math.max(2, Math.round(tpl.w * sc)), hh = Math.max(2, Math.round(tpl.h * sc));
+      const sc = Math.min(1, 480 / Math.max(tpl.w, frame.h), Math.sqrt(8e6 / (idx.length * tpl.w * frame.h)));
+      const w = Math.max(2, Math.round(tpl.w * sc)), hh = Math.max(2, Math.round(frame.h * sc));
       // the text is the same in every frame: draw it once
       const overlay = h('canvas'); overlay.width = w; overlay.height = hh;
       const octx = overlay.getContext('2d');
-      octx.setTransform(w / tpl.w, 0, 0, hh / tpl.h, 0, 0);
+      octx.setTransform(w / tpl.w, 0, 0, hh / frame.h, 0, frame.top * hh / frame.h);
       drawMeme(octx, null, 0, sub.L, tpl.w, tpl.h, { ...opts, bg: 'rgba(0,0,0,0)' });
       const c = h('canvas'); c.width = w; c.height = hh;
       const ctx = c.getContext('2d', { willReadFrequently: true });
       const frames = [];
       for (let j = 0; j < idx.length; j++) {
-        renderFrame(ctx, tpl, idx[j], sub, w, hh, opts, withCredit ? creditText : '', overlay);
+        renderFrame(ctx, tpl, idx[j], sub, w, hh, gifOpts, credit, overlay);
         frames.push({ rgba: ctx.getImageData(0, 0, w, hh).data, delay: delays[j] });
         if (j % 4 === 3) { status.textContent = t('dl.progress', Math.round((j / idx.length) * 30)); await new Promise((r) => setTimeout(r, 0)); }
       }
@@ -181,10 +197,19 @@ export async function downloadDialog(app, { sub, name, rk }) {
     gif.disabled = false; png.disabled = false;
   }, 'sec', 'download') : null;
   const actions = h('div', { class: 'ma-row' }, gif, png);
-  const creditRow = creditText ? h('div', { class: 'ma-switchrow' }, h('span', null, t('dl.credit'), h('small', { text: lic.attribution ? `${t('dl.creditNeed')} (${creditText})` : creditText })), sw(withCredit, (v) => { withCredit = v; cancelAnimationFrame(raf); paint(performance.now()); })) : null;
+  const details = e?.s && !e.up ? h('div', { class: 'ma-credit' }, e.a, ' · ', licenseLinks(e, lic)) : null;
+  const creditRow = creditText ? h('div', { class: 'ma-switchrow' }, h('span', null, t('dl.credit'),
+    h('small', null, lic.attribution ? t('dl.creditNeed') : null, !details ? [' ', creditText] : null)), sw(withCredit, (v) => {
+    withCredit = v;
+    frame = opts.frame = exportFrame();
+    pv.height = Math.round(frame.h * k);
+    cancelAnimationFrame(raf);
+    paint(performance.now());
+  })) : null;
   body.replaceChildren();
-  put(body, head(app, t('dl.title'), () => { cancelAnimationFrame(raf); close(); }), pv, creditRow, actions, status, h('p', { class: 'ma-note', text: t('dl.note') }),
+  put(body, head(app, t('dl.title'), () => { cancelAnimationFrame(raf); close(); }), pv, creditRow, actions, status, details, h('p', { class: 'ma-note', text: t('dl.note') }),
     e?.x ? h('p', { class: 'ma-msg', text: t('dl.extNote') }) : null);
+  paint(performance.now());
 }
 
 // ---------- report ----------

@@ -78,6 +78,8 @@ const de = {
     autoSent: 'Die Zeit ist um: Dein Meme wurde abgegeben.', noText: 'Schreib zuerst einen Text.', notPlaying: 'Diese Runde spielst du nicht mit. Ab der nächsten bist du dabei.',
     spectating: 'Die Spieler basteln gerade ihre Memes …', collecting: 'Memes werden eingesammelt …', noMemes: 'Niemand hat ein Meme abgegeben.',
     rerolls: (n) => (n === 1 ? 'noch 1 Reroll' : `noch ${n} Rerolls`), reroll: 'Neue Vorlage', rerollQ: 'Neue Vorlage nehmen? Deine Texte bleiben.', noReroll: 'Keine Rerolls übrig',
+    loadError: 'Die Vorlage konnte nicht geladen werden.',
+    playLoop: 'GIF abspielen',
     hurry: 'Noch 10 Sekunden!',
   },
   vote: {
@@ -148,16 +150,16 @@ const de = {
       ['Gewinnen', 'Die Punkte aller Runden zählen zusammen. Bei Gleichstand teilt ihr euch den Platz.'],
     ],
     modes: 'Spielmodi', keys: 'Tastatur', keyList: [['Strg+Z · Strg+Y', 'Rückgängig, wiederholen'], ['Entf', 'Text entfernen'], ['Pfeiltasten', 'Text verschieben (mit Shift weiter)'], ['Abstimmen: ↑ · ↓ · →', 'gefällt mir, nicht, neutral'], ['B', 'Meme Buddy'], ['Esc', 'Fenster schliessen']],
-    privacy: 'Fertige Memes werden nicht gespeichert: Im Online-Raum liegen nur Vorlage, Texte und Positionen, bis die Runde vorbei ist. Herunterladen geht nur auf dein Gerät.',
+    privacy: 'Im Online-Raum bleiben Vorlage, Texte und Positionen bis zum Rundenende. Fürs Neuladen merkt sich dieser Tab die führende Einreichung bis zum Verlassen der Partie. Downloads bleiben auf deinem Gerät.',
     rules: 'Bitte keine Beleidigungen, keine Hetze, nichts Sexuelles. Unpassende Memes und Spieler kannst du melden.',
   },
   credits: {
-    title: 'Bildquellen und Lizenzen', intro: 'Alle mitgelieferten Vorlagen sind echte Fotos und Kunstwerke von Wikimedia Commons mit freier Lizenz (gemeinfrei, CC0, CC BY oder CC BY-SA). Bei CC BY und CC BY-SA gehört die Quellenangabe zum geteilten Meme.',
+    title: 'Bildquellen und Lizenzen', intro: 'Die mitgelieferten Fotos, Animationen und Kunstwerke stammen von Wikimedia Commons. Bei CC BY und CC BY-SA gehört die Quellenangabe zum geteilten Meme.',
     search: 'Vorlage suchen', own: 'Eigenes Werk', source: 'Quelle', author: 'Urheber', license: 'Lizenz', commons: 'Wikimedia Commons', community: 'Von der Community',
     count: (n) => `${n} Vorlagen`,
   },
   net: {
-    reconnecting: 'Verbindung unterbrochen. Verbinde neu …', reconnected: 'Wieder verbunden', rejoined: 'Du bist wieder in der Lobby.', hostNow: 'Du bist jetzt Host.',
+    reconnecting: 'Verbindung unterbrochen. Verbinde neu …', reconnected: 'Wieder verbunden', rejoined: 'Du bist wieder dabei.', hostNow: 'Du bist jetzt Host.',
     hostIs: (n) => `${n} ist jetzt Host.`, joined: (n) => `${n} ist da`, left: (n) => `${n} ist gegangen`,
     err: {
       badCode: 'Dieser Code ist ungültig. Ein Code hat 6 Zeichen.', missing: 'Diese Lobby gibt es nicht (mehr).', full: 'Die Lobby ist voll.', kicked: 'Du wurdest aus der Lobby entfernt.',
@@ -228,6 +230,8 @@ const en = {
     autoSent: 'Time is up: your meme was submitted.', noText: 'Write some text first.', notPlaying: 'You are not playing this round. From the next one you are in.',
     spectating: 'The players are making their memes …', collecting: 'Collecting the memes …', noMemes: 'Nobody submitted a meme.',
     rerolls: (n) => (n === 1 ? '1 reroll left' : `${n} rerolls left`), reroll: 'New template', rerollQ: 'Take a new template? Your texts stay.', noReroll: 'No rerolls left',
+    loadError: 'The template could not be loaded.',
+    playLoop: 'Play GIF',
     hurry: '10 seconds left!',
   },
   vote: {
@@ -298,16 +302,16 @@ const en = {
       ['Winning', 'The points of all rounds add up. A tie means a shared place.'],
     ],
     modes: 'Game modes', keys: 'Keyboard', keyList: [['Ctrl+Z · Ctrl+Y', 'Undo, redo'], ['Delete', 'Remove text'], ['Arrow keys', 'Move text (further with Shift)'], ['Voting: ↑ · ↓ · →', 'like, dislike, neutral'], ['B', 'Meme Buddy'], ['Esc', 'Close a window']],
-    privacy: 'Finished memes are not stored: the online room only holds the template, the texts and their positions until the round is over. Downloads go to your device only.',
+    privacy: 'The room keeps the template, text and positions until the round ends. This tab remembers the leading submission for reloads until you leave the game. Downloads stay on your device.',
     rules: 'No insults, no hate, nothing sexual, please. You can report memes and players that do not fit.',
   },
   credits: {
-    title: 'Image sources and licenses', intro: 'All included templates are real photos and artworks from Wikimedia Commons under a free license (public domain, CC0, CC BY or CC BY-SA). For CC BY and CC BY-SA the credit belongs with a shared meme.',
+    title: 'Image sources and licenses', intro: 'The included photos, animations and artworks come from Wikimedia Commons. For CC BY and CC BY-SA, include the credit when sharing your meme.',
     search: 'Search templates', own: 'Own work', source: 'Source', author: 'Author', license: 'License', commons: 'Wikimedia Commons', community: 'From the community',
     count: (n) => `${n} templates`,
   },
   net: {
-    reconnecting: 'Connection lost. Reconnecting …', reconnected: 'Connected again', rejoined: 'You are back in the lobby.', hostNow: 'You are the host now.',
+    reconnecting: 'Connection lost. Reconnecting …', reconnected: 'Connected again', rejoined: 'You’re back in the game.', hostNow: 'You are the host now.',
     hostIs: (n) => `${n} is the host now.`, joined: (n) => `${n} joined`, left: (n) => `${n} left`,
     err: {
       badCode: 'This code is not valid. A code has 6 characters.', missing: 'This lobby does not exist (any more).', full: 'The lobby is full.', kicked: 'You were removed from the lobby.',

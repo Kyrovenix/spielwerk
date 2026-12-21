@@ -5,6 +5,28 @@ import { maskText } from '../core/filter.js';
 
 export const LINE_HEIGHT = 1.12;
 
+// Positions stay relative to the *picture*. The protocol already permits y from
+// -0.2 to 1.2. A caption just outside it gets its own space, on every screen and
+// in the export. Drag both layers onto the picture and its original bounds return.
+export const captionOffset = ({ w, h }) => Math.min(0.18, 0.1 * w / h);
+
+export function captionFrame(tpl, layers) {
+  const band = Math.ceil(2 * captionOffset(tpl) * tpl.h);
+  const top = layers.some((l) => l.y < 0) ? band : 0;
+  const bottom = layers.some((l) => l.y > 1) ? band : 0;
+  return { top, h: tpl.h + top + bottom };
+}
+
+export function beginFrame(ctx, tpl, frame) {
+  const sx = ctx.canvas.width / tpl.w, sy = ctx.canvas.height / frame.h;
+  ctx.setTransform(sx, 0, 0, sy, 0, 0);
+  if (frame.h !== tpl.h) {
+    ctx.fillStyle = '#100d19';
+    ctx.fillRect(0, 0, tpl.w, frame.h);
+  }
+  ctx.translate(0, frame.top);
+}
+
 export function fontString(l, px) {
   return `${l.i ? 'italic ' : ''}${l.b ? 700 : 400} ${Math.max(1, px).toFixed(2)}px "${fontOf(l.f).css}", Impact, "Arial Black", sans-serif`;
 }
@@ -54,10 +76,12 @@ export function layoutLayer(ctx, l, W, H, { wrap = true, opts } = {}) {
   let px = l.s * W;
   ctx.font = fontString(l, px);
   let lines = wrap ? wrapText(ctx, text, maxW) : text.split('\n');
-  // classic top/bottom text: shrink until it fits in a quarter of the height and in three lines
+  // Fit the default captions to their own band, including a little room for the stroke.
   if (wrap && l.fit && text.trim()) {
+    const band = l.y < 0 || l.y > 1;
+    const maxH = band ? 1.75 * captionOffset({ w: W, h: H }) * H : H * 0.3;
     let guard = 0;
-    while (guard++ < 40 && px > W * 0.03 && (lines.length * px * LINE_HEIGHT > H * 0.3 || lines.length > 3)) {
+    while (guard++ < 40 && px > W * 0.021 && (lines.length * px * LINE_HEIGHT > maxH || lines.length > 3)) {
       px *= 0.93;
       ctx.font = fontString(l, px);
       lines = wrapText(ctx, text, maxW);

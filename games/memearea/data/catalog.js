@@ -1,8 +1,9 @@
-// The template catalog: the collection that comes with the game (catalog.json, pictures in ../tpl/,
-// built by tools/memes/build.mjs from Wikimedia Commons), the owner's changes to it (Firestore memeCfg/catalog: categories,
+// Bundled templates: original catalog.json (tools/memes/build.mjs), moments.js and selection in
+// rotation.js. Apply the owner's changes (Firestore memeCfg/catalog: categories,
 // switched off) and the accepted community templates (memeIdx/all, the pictures only when needed).
-// Loaded once when Meme Area opens; the 600 pictures themselves are never loaded all at once.
+// Loaded once when Meme Area opens. Only metadata is needed to make a deal.
 import { CAT_IDS } from '../core/settings.js';
+import { bundledTemplates } from './rotation.js';
 
 let state = null;
 let loading = null;
@@ -50,12 +51,12 @@ async function fetchJson(url) {
 
 // db: platform.use('db') or null (no online services: only the bundled collection)
 export function loadCatalog(db) {
-  if (state) return Promise.resolve(state);
   if (loading) return loading;
+  if (state) return Promise.resolve(state);
   loading = (async () => {
     const base = await fetchJson(new URL('./catalog.json', import.meta.url));
     const list = [];
-    for (const e of base.t || []) {
+    for (const e of bundledTemplates(base.t || [])) {
       if (!e || typeof e.id !== 'string') continue;
       const c = (Array.isArray(e.c) ? e.c : []).filter((x) => CAT_IDS.includes(x));
       // an: animated (for the picker); strip: frames of the film strip { n, cols, d }
@@ -63,7 +64,7 @@ export function loadCatalog(db) {
       list.push({ ...e, c, an: !!strip, strip });
     }
     const byId = new Map(list.map((e) => [e.id, e]));
-    state = { list, byId, uploads: 0, version: base.v || 1 };
+    state = { list: list.filter((e) => !e.archived), byId, uploads: 0, version: base.v || 1 };
     if (db) {
       // the owner's changes and the community templates (two small documents)
       const [cfg, idx] = await Promise.all([
@@ -74,7 +75,7 @@ export function loadCatalog(db) {
       addUploads(idx?.exists ? idx.data() : null);
     }
     return state;
-  })().catch((e) => { loading = null; throw e; });
+  })().finally(() => { loading = null; });
   return loading;
 }
 
@@ -109,7 +110,7 @@ function addUploads(idx) {
 export const catalogState = () => state;
 export const entryOf = (id) => state?.byId.get(id) || null;
 // what the host's picker gets: active templates with categories and the animated flag
-export const pickerList = () => (state ? state.list.filter((e) => !e.off).map((e) => ({ id: e.id, c: e.c, an: e.an })) : []);
+export const pickerList = () => (state ? state.list.filter((e) => !e.off).map((e) => ({ id: e.id, c: e.c, an: e.an, motif: e.motif })) : []);
 export function counts() {
   const c = Object.fromEntries(CAT_IDS.map((k) => [k, 0]));
   let total = 0, anim = 0;

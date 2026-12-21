@@ -5,7 +5,7 @@
 import { h, button, icon, clear } from './dom.js';
 import { t, getLang } from '../i18n.js';
 import { FONTS, SWATCHES, MAX_LAYERS, newLayer, classicLayers, cleanLayer, cleanLayers, fontOf } from '../core/layers.js';
-import { drawMeme, layoutLayer, layerBox, inBox } from '../render/meme.js';
+import { drawMeme, layoutLayer, layerBox, inBox, captionOffset, captionFrame, beginFrame } from '../render/meme.js';
 import { loadTemplate, preload } from '../render/template.js';
 import { ensureFonts } from '../render/fonts.js';
 import { entryOf, entryName, creditLine } from '../data/catalog.js';
@@ -73,9 +73,10 @@ export class Editor {
     // with the keyboard open, the text field and the canvas share what is left of the screen
     if (kbd) maxH = vv ? Math.min(root.height - 52, vv.height * 0.42) : root.height * 0.42;
     maxH = Math.max(160, maxH);
-    const ar = this.tpl.w / this.tpl.h;
+    this.frame = captionFrame(this.tpl, this.layers);
+    const ar = this.tpl.w / this.frame.h;
     let w = Math.min(sw, maxH * ar);
-    w = Math.max(120, Math.floor(w));
+    w = Math.max(1, Math.floor(w));
     const hgt = Math.floor(w / ar);
     this.box.style.width = `${w}px`; this.box.style.height = `${hgt}px`;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -89,9 +90,16 @@ export class Editor {
     if (!id) return;
     this.index = i;
     this.loading = true;
+    this.opts.onLoading?.(true);
     try {
       const tpl = await loadTemplate(id);
-      if (this.destroyed) return;
+      if (this.destroyed || i !== this.index) return;
+      // Rerolls keep the text. Centre the edge captions in the new aspect ratio.
+      for (const l of this.layers) {
+        if (!l.fit) continue;
+        if (l.y < 0) l.y = -captionOffset(tpl);
+        if (l.y > 1) l.y = 1 + captionOffset(tpl);
+      }
       this.tpl = tpl;
       this.t0 = performance.now();
       const e = entryOf(id) || tpl.entry;
@@ -100,11 +108,20 @@ export class Editor {
       this.fit();
       // the next template of the queue, in case of a reroll
       preload(this.queue.slice(i + 1, i + 2));
+      if (animate) this.changed(true);
     } catch (err) {
+      if (this.destroyed || i !== this.index) return;
       console.warn('Meme Area: Vorlage nicht geladen', id, err);
-      this.app.toast(t('net.err.conn'), 'err');
-    } finally { this.loading = false; }
+      this.opts.onLoadError?.(i);
+    } finally {
+      if (this.index === i && !this.destroyed) {
+        this.loading = false;
+        this.opts.onLoading?.(false);
+      }
+    }
+    if (this.destroyed || this.index !== i) return;
     await ensureFonts(this.layers);
+    if (this.destroyed || this.index !== i) return;
     this.dirty = true;
     this.drawTools();
   }
@@ -113,8 +130,9 @@ export class Editor {
   loop(now) {
     if (this.destroyed) return;
     this.raf = requestAnimationFrame(this.loop);
-    const anim = this.tpl?.animated;
-    if (!this.dirty && !anim) return;
+    const frame = this.app.calm ? this.tpl?.still : this.tpl?.frameAt(now - this.t0);
+    if (!this.dirty && frame === this.lastFrame) return;
+    this.lastFrame = frame;
     this.dirty = false;
     this.render(now);
   }
@@ -123,9 +141,8 @@ export class Editor {
     const c = this.canvas, ctx = c.getContext('2d');
     if (!this.tpl || !c.width) return;
     const W = this.tpl.w, H = this.tpl.h;
-    const k = c.width / W;
-    ctx.setTransform(k, 0, 0, k, 0, 0);
-    const frame = this.tpl.frameAt(now - this.t0);
+    beginFrame(ctx, this.tpl, this.frame);
+    const frame = this.app.calm ? this.tpl.still : this.tpl.frameAt(now - this.t0);
     this.lays = drawMeme(ctx, this.tpl, frame, this.layers, W, H, { wrap: true });
     // selection and handles (not part of the meme)
     if (this.sel >= 0 && this.layers[this.sel] && !this.previewing) {
@@ -154,7 +171,7 @@ export class Editor {
   // ---------- pointer input ----------
   toTpl(e) {
     const r = this.canvas.getBoundingClientRect();
-    return { x: (e.clientX - r.left) / this.cssScale, y: (e.clientY - r.top) / this.cssScale };
+    return { x: (e.clientX - r.left) * this.tpl.w / r.width, y: (e.clientY - r.top) * this.frame.h / r.height - this.frame.top };
   }
 
   hit(p) {
@@ -307,6 +324,10 @@ export class Editor {
   redo() { if (!this.redoStack.length) return; this.undoStack.push(JSON.stringify({ L: this.layers, s: this.sel })); this.restore(this.redoStack.pop()); this.app.sound.play('click'); }
 
   changed(commit) {
+    if (commit && this.tpl) {
+      const next = captionFrame(this.tpl, this.layers);
+      if (next.h !== this.frame.h || next.top !== this.frame.top) this.fit();
+    }
     if (commit) this.opts.onChange?.(this.layers, this.index);
     if (commit) this.drawUndo();
   }
@@ -315,9 +336,10 @@ export class Editor {
     if (this.layers.length >= MAX_LAYERS) { this.app.toast(t('editor.tooMany'), 'warn'); return; }
     this.snapshot();
     const n = this.layers.length;
-    // a new text below the last one, so they do not lie on top of each other
-    const y = n ? Math.min(0.88, (this.layers[n - 1].y || 0.5) + 0.16) : 0.5;
-    this.layers.push(newLayer({ y: y > 0.9 ? 0.3 : y, ...over }));
+    const dy = this.tpl ? captionOffset(this.tpl) : 0.12;
+    const edge = !this.layers.some((l) => l.y < 0) ? -dy : !this.layers.some((l) => l.y > 1) ? 1 + dy : null;
+    const y = edge ?? (n === 2 ? 0.5 : Math.min(0.88, this.layers[n - 1].y + 0.16));
+    this.layers.push(newLayer({ y, fit: edge !== null, w: 0.9, ...over }));
     this.sel = this.layers.length - 1;
     this.dirty = true;
     this.tab = 'text';
@@ -330,6 +352,8 @@ export class Editor {
     if (this.layers.length + 2 > MAX_LAYERS) { this.app.toast(t('editor.tooMany'), 'warn'); return; }
     this.snapshot();
     const [a, b] = classicLayers();
+    const dy = this.tpl ? captionOffset(this.tpl) : 0.12;
+    a.y = -dy; b.y = 1 + dy;
     a.id = undefined; b.id = undefined;
     this.layers.push(a, b);
     this.sel = this.layers.length - 2;
@@ -516,16 +540,24 @@ export class Editor {
     const c = h('canvas');
     const W = this.tpl.w, H = this.tpl.h;
     const scale = Math.min(2, window.devicePixelRatio || 1);
-    c.width = W * scale; c.height = H * scale;
+    const layers = this.layers.filter((l) => l.tx.trim());
+    const frame = captionFrame(this.tpl, layers);
+    c.width = W * scale; c.height = frame.h * scale;
     const wrap = h('div', { class: 'ma-preview', role: 'dialog', 'aria-label': t('editor.preview') }, c);
     const ctx = c.getContext('2d');
     let raf = 0;
     const t0 = performance.now();
-    const draw = (now) => { ctx.setTransform(scale, 0, 0, scale, 0, 0); drawMeme(ctx, this.tpl, this.tpl.frameAt(now - t0), this.layers, W, H, { wrap: true }); if (this.tpl.animated) raf = requestAnimationFrame(draw); };
+    const draw = (now) => {
+      if (!wrap.isConnected) return;
+      beginFrame(ctx, this.tpl, frame);
+      drawMeme(ctx, this.tpl, this.tpl.frameAt(now - t0), layers, W, H, { wrap: true });
+      if (this.tpl.animated) raf = requestAnimationFrame(draw);
+    };
     raf = requestAnimationFrame(draw);
     const close = () => { cancelAnimationFrame(raf); wrap.remove(); this.previewing = false; this.dirty = true; };
     wrap.addEventListener('click', close);
     wrap.addEventListener('ma-close', close);
+    this.ac.signal.addEventListener('abort', close, { once: true });
     this.app.root.append(wrap);
   }
 

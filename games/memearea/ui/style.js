@@ -197,6 +197,17 @@ export const CSS = `
 .ma-tabs button{flex:1;border:0;background:transparent;color:var(--fg2);min-height:36px;border-radius:9px;font-weight:800;cursor:pointer}
 .ma-tabs button[aria-selected="true"]{background:var(--panel3);color:var(--fg)}
 .ma-toolrow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.ma-tools>.ma-toolrow:first-child{gap:4px}
+.ma-tools>.ma-toolrow:first-child .ma-tb{padding:0 6px;font-size:13px}
+.ma-tools>.ma-toolrow:first-child .ma-spacer{min-width:0}
+@container ma (max-width:365px){
+  .ma-tools>.ma-toolrow:first-child .ma-tb{padding:0 3px;font-size:12px;min-width:36px}
+  .ma-tools>.ma-toolrow:first-child .ma-spacer{display:none}
+}
+@container ma (max-width:339px){
+  .ma-tools>.ma-toolrow:first-child .ma-tb:first-child svg{display:none}
+  .ma-tools>.ma-toolrow:first-child{gap:3px}
+}
 .ma-tb{min-width:40px;height:40px;padding:0 10px;border-radius:11px;border:2px solid var(--line2);background:var(--panel2);display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;font-weight:800;font-size:14px;color:var(--fg)}
 .ma-tb[aria-pressed="true"]{background:var(--lime);color:var(--lime-ink);border-color:var(--lime)}
 .ma-tb:disabled{opacity:.35;cursor:default}
@@ -235,7 +246,6 @@ export const CSS = `
 .ma-memebox canvas{display:block;max-width:100%;border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.5);background:#000}
 .ma-memebox.enter{animation:ma-card .5s cubic-bezier(.2,1.3,.4,1)}
 @keyframes ma-card{from{opacity:0;transform:translateX(60px) rotate(6deg) scale(.9)}}
-.ma-memebox .ma-ownflag{position:absolute;top:-12px;left:50%;transform:translateX(-50%) rotate(-3deg);background:var(--yellow);color:#2b2100;font-weight:900;padding:4px 12px;border-radius:9px;white-space:nowrap;box-shadow:0 3px 0 #000}
 .ma-vbtns{display:flex;gap:12px;justify-content:center;align-items:center;flex-wrap:wrap}
 .ma-vbtn{width:84px;height:72px;border-radius:20px;border:3px solid var(--line2);border-bottom-width:7px;background:var(--panel2);cursor:pointer;display:grid;place-items:center;transition:transform .1s,background .15s;position:relative}
 .ma-vbtn svg{width:34px;height:34px;fill:currentColor;stroke:none}
@@ -268,7 +278,7 @@ export const CSS = `
 .ma-res{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px;align-items:start}
 @container ma (max-width:860px){.ma-res{grid-template-columns:minmax(0,1fr)}}
 .ma-rlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:12px}
-.ma-rmeme{position:relative;display:flex;flex-direction:column;gap:8px;background:var(--panel2);border-radius:16px;padding:10px;border:2px solid transparent;animation:ma-pop .4s cubic-bezier(.2,1.5,.4,1) both}
+.ma-rmeme{position:relative;display:flex;flex-direction:column;min-width:0;gap:8px;background:var(--panel2);border-radius:16px;padding:10px;border:2px solid transparent;animation:ma-pop .4s cubic-bezier(.2,1.5,.4,1) both}
 .ma-rmeme.top{border-color:var(--yellow);box-shadow:0 0 0 4px rgba(255,210,58,.15)}
 .ma-rmeme canvas{width:100%;height:auto;border-radius:10px;background:#000;display:block;cursor:zoom-in}
 .ma-rmeme .ma-rhead{display:flex;align-items:center;gap:8px;min-width:0}
@@ -310,6 +320,7 @@ export const CSS = `
 .ma-winner{text-align:center;font:400 clamp(30px,6cqw,54px)/1.02 var(--f-d);text-transform:uppercase;letter-spacing:.02em;margin:0}
 .ma-winner em{font-style:normal;color:var(--lime)}
 .ma-best{display:grid;grid-template-columns:minmax(0,260px) minmax(0,1fr);gap:14px;align-items:center}
+.ma-best>div:first-child{display:grid;place-items:center;min-width:0}
 @container ma (max-width:560px){.ma-best{grid-template-columns:minmax(0,1fr)}}
 .ma-best canvas{width:100%;border-radius:12px;background:#000}
 .ma-confetti{position:absolute;inset:0;pointer-events:none;z-index:28}
@@ -348,13 +359,16 @@ export const CSS = `
 .ma-credits>div{display:grid;grid-template-columns:64px minmax(0,1fr);gap:8px;align-items:center;background:var(--panel2);border-radius:10px;padding:6px}
 .ma-credits img{width:64px;height:48px;object-fit:cover;border-radius:6px;background:#000}
 .ma-preview{position:absolute;inset:0;z-index:55;display:grid;place-items:center;background:rgba(5,2,12,.9);padding:16px;cursor:zoom-out}
-.ma-preview canvas{max-width:100%;max-height:100%;border-radius:12px}
+.ma-preview canvas{min-width:0;min-height:0;max-width:100%;max-height:100%;object-fit:contain;border-radius:12px}
 
 /* ---------- small frames (phones) ---------- */
 @container ma (max-width:560px){
   .ma-top{height:48px;padding:0 8px;gap:6px}.ma-main{top:48px}.ma-netbar{top:48px}
   .ma-top .ma-logo{font-size:18px}
   .ma-top-mid{gap:6px}.ma-mid-opt{display:none}.ma-top-help{display:none}
+  .ma-top-mid .ma-clock{font-size:18px;min-width:0;flex-shrink:0}
+  .ma-top-mid .ma-clock:empty{display:none}
+  .ma-top-mid .ma-badge{padding:0 6px;font-size:11px;letter-spacing:.02em}
   .ma-ibtn{width:34px;height:34px}
   .ma-screen{padding:12px 10px 20px;gap:12px}
   .ma-btn.big{min-height:52px;font-size:21px;padding:0 18px}
@@ -364,9 +378,15 @@ export const CSS = `
   .ma-tile b{font-size:22px}
   .ma-sliderline{grid-template-columns:74px minmax(0,1fr) 40px}
 }
+@container ma (max-width:365px){
+  .ma-top:has(.ma-clock) .ma-logo{font-size:14px}
+  .ma-top-mid:has(.ma-clock){flex-direction:column;gap:1px}
+  .ma-top-mid .ma-badge{height:18px;font-size:10px;letter-spacing:0}
+}
 @container ma (max-height:520px){.ma-hero .ma-logo{font-size:44px}.ma-hero p{display:none}}
 
 /* ---------- less motion ---------- */
 .ma-root.ma-calm *,.ma-root.ma-calm *::before,.ma-root.ma-calm *::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
 .ma-root.ma-calm .ma-bg::before{animation:none}
+.ma-root.ma-calm .ma-pod,.ma-root.ma-calm .ma-rmeme{animation-delay:0s!important}
 `;

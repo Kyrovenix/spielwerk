@@ -3,7 +3,7 @@
 // Meme Buddy: once per round, on the meme that is shown.
 import { h, icon, put } from './dom.js';
 import { t } from '../i18n.js';
-import { drawMeme } from '../render/meme.js';
+import { drawMeme, beginFrame, captionFrame } from '../render/meme.js';
 import { loadTemplate, preload } from '../render/template.js';
 import { ensureFonts } from '../render/fonts.js';
 import { REACTIONS } from '../core/protocol.js';
@@ -11,29 +11,33 @@ import { burst } from './fx.js';
 import { reportDialog } from './dialogs.js';
 
 // draws a meme of the network (final lines) into a canvas of the given width
-export async function memeCanvas(app, sub, { maxW = 640, maxH = 480, canvas = null, animate = true } = {}) {
+export async function memeCanvas(app, sub, { maxW = 640, maxH = 480, canvas = null, animate = !app.calm, startAt } = {}) {
   const tpl = await loadTemplate(sub.t);
   await ensureFonts(sub.L);
   const c = canvas || h('canvas');
-  const k = Math.min(maxW / tpl.w, maxH / tpl.h);
-  const w = Math.max(80, Math.round(tpl.w * k)), hh = Math.max(60, Math.round(tpl.h * k));
+  const frame = captionFrame(tpl, sub.L);
+  const k = Math.min(maxW / tpl.w, maxH / frame.h);
+  const w = Math.max(1, Math.round(tpl.w * k)), hh = Math.max(1, Math.round(frame.h * k));
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   c.width = Math.round(w * dpr); c.height = Math.round(hh * dpr);
   // never wider than its box (result cards, dialogs): the height follows the width
-  c.style.width = `${w}px`; c.style.maxWidth = '100%'; c.style.height = 'auto'; c.style.aspectRatio = `${tpl.w} / ${tpl.h}`;
+  c.style.width = `${w}px`; c.style.maxWidth = '100%'; c.style.height = 'auto'; c.style.aspectRatio = `${tpl.w} / ${frame.h}`;
   const ctx = c.getContext('2d');
-  const s = c.width / tpl.w;
   const opts = { wrap: false, filter: true, family: !!(app.net?.cfg?.filt || app.save.set.filter) };
-  let raf = 0, layouts = null;
+  let raf = 0, layouts = null, last = -1;
   const t0 = performance.now();
   const draw = (now) => {
     if (!c.isConnected && raf) return;
-    ctx.setTransform(s, 0, 0, s, 0, 0);
-    layouts = drawMeme(ctx, tpl, tpl.frameAt(now - t0), sub.L, tpl.w, tpl.h, { ...opts, layouts });
-    if (tpl.animated && animate && !app.calm) raf = requestAnimationFrame(draw);
+    const ms = startAt == null ? now - t0 : app.net.now() - startAt;
+    const i = animate ? tpl.frameAt(ms) : tpl.still;
+    if (i !== last) {
+      last = i;
+      beginFrame(ctx, tpl, frame);
+      layouts = drawMeme(ctx, tpl, i, sub.L, tpl.w, tpl.h, { ...opts, layouts });
+    }
+    if (tpl.animated && animate) raf = requestAnimationFrame(draw);
   };
   draw(performance.now());
-  if (tpl.animated && animate && !app.calm) raf = requestAnimationFrame(draw);
   c.stop = () => { cancelAnimationFrame(raf); raf = 0; };
   c.tpl = tpl;
   return c;
@@ -46,7 +50,9 @@ export function voteView(app) {
   const el = h('div', { class: 'ma-vote' });
   const counter = h('b');
   const bar = h('div', { class: 'ma-timer' }, h('i'));
-  const head = h('div', { class: 'ma-vote-head' }, counter, bar);
+  const play = h('button', { class: 'ma-btn sm cyan', type: 'button', text: t('round.playLoop'), onclick: () => show(cur, true) });
+  play.hidden = true;
+  const head = h('div', { class: 'ma-vote-head' }, counter, bar, play);
   const box = h('div', { class: 'ma-memebox' });
   const btnUp = h('button', { type: 'button', class: 'ma-vbtn up', 'aria-label': t('vote.up'), title: t('vote.up'), html: icon('arrowUp', true) });
   const btnMeh = h('button', { type: 'button', class: 'ma-vbtn meh', 'aria-label': t('vote.meh'), title: t('vote.meh'), html: icon('dot', true) });
@@ -78,11 +84,14 @@ export function voteView(app) {
     counter.textContent = k >= 0 && k < total ? t('vote.counter', k + 1, total) : '';
   };
 
-  const show = async (k) => {
+  const show = async (k, animate = !app.calm) => {
     cur = k;
+    play.hidden = true;
     paint();
     canvas?.stop?.();
     box.replaceChildren();
+    // Use the countdown to fetch the first submission, even on a spectator's device.
+    if (k === -1 && total) preload([n.subs.get(r.ord[0])?.t]);
     if (k < 0 || k >= total) return;
     const seat = r.ord[k];
     const sub = n.subs.get(seat);
@@ -96,14 +105,14 @@ export function voteView(app) {
     }
     const rect = app.main.getBoundingClientRect();
     try {
-      const c = await memeCanvas(app, sub, { maxW: Math.min(760, rect.width - 24), maxH: Math.max(180, rect.height - 300) });
+      const c = await memeCanvas(app, sub, { maxW: Math.min(760, rect.width - 24), maxH: Math.max(180, rect.height - 300), startAt: r.win[k]?.a, animate });
       if (cur !== k || !el.isConnected) { c.stop(); return; }
       canvas = c;
+      play.hidden = animate || !c.tpl.animated;
       box.replaceChildren(c);
-      if (r.ord[k] === n.seat) box.append(h('span', { class: 'ma-ownflag', text: t('vote.own') }));
       if (!app.calm) { box.classList.remove('enter'); void box.offsetWidth; box.classList.add('enter'); }
       app.remember([sub.t]);
-    } catch { box.replaceChildren(h('p', { class: 'ma-note', text: t('net.err.conn') })); }
+    } catch { if (cur === k) box.replaceChildren(h('button', { type: 'button', class: 'ma-btn ghost', text: t('common.retry'), onclick: () => show(k) })); }
   };
 
   const vote = (v, anchor) => {
@@ -147,6 +156,9 @@ export function voteView(app) {
       bar.classList.toggle('low', k >= 0 && k < total && left < 2200);
     }
   };
+  // Use the intro to load the first submission. Skip hidden entries and old slots on reconnect.
+  const first = r.win.findIndex((w) => w.b > n.now());
+  if (first >= 0 && !app.hiddenMemes.has(`${n.rk}:${r.ord[first]}`)) preload([n.subs.get(r.ord[first])?.t]);
   tick();
   timer = setInterval(tick, 100);
   return {

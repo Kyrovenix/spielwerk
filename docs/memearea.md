@@ -14,8 +14,9 @@ gewinnt, wer die meisten Punkte hat. Spielwerk-Seite: `#memearea`, Einladungslin
 | `games/memearea/render/` | Zeichnen der Memes (`meme.js`), Vorlagen laden und zwischenspeichern (`template.js`), Schriften (`fonts.js`) |
 | `games/memearea/gif/` | eigener GIF-Decoder und -Encoder (Worker mit Rückfall auf den Hauptthread) |
 | `games/memearea/ui/` | Menü, Lobby, Editor, Abstimmung, Ergebnis, Dialoge, Upload, Effekte, CSS (`style.js`) |
-| `games/memearea/data/` | Vorlagen-Katalog (`catalog.json`, von `tools/memes/build.mjs` erzeugt) und Lader (`catalog.js`) |
-| `games/memearea/tpl/` | die Vorlagenbilder (WebP) |
+| `games/memearea/data/` | Grundbestand (`catalog.json`), Ergänzungen (`moments.js`), Auswahl (`rotation.js`) und Lader (`catalog.js`) |
+| `games/memearea/tpl/` | Bilder und Bildfolgen (WebP), neue Motive unter `moments/` |
+| `games/memearea/reserve/` | kleinere Kopien derselben Motive für Ladefehler und Standbilder für die Verwaltung |
 | `games/memearea/i18n.js` | alle Texte Deutsch und Englisch (Wahl unter `spielwerk.lang`) |
 | `games/memearea/audio.js` | Soundeffekte und Musik, live im Browser erzeugt (WebAudio, keine Audiodateien) |
 | `portal/admin-meme.js` | Admin › Meme Area: Einreichungen, Community-Vorlagen, mitgelieferte Vorlagen, bekannte Templates, Meldungen |
@@ -29,8 +30,10 @@ gewinnt, wer die meisten Punkte hat. Spielwerk-Seite: `#memearea`, Einladungslin
    Erstellen (30–180 s), Zeit pro Meme beim Abstimmen (automatisch oder fest), Rerolls (0–5), Kategorien,
    GIFs, Meme Buddy, Zuschauer, Familienfilter, späten Beitritt. Gestartet wird erst mit zwei Spielern.
 2. **Runde:** Der Host zieht für jeden Spieler eine Warteschlange (erste Vorlage plus eine je Reroll).
-   Ein Reroll bringt nie die gerade gezeigte Vorlage zurück; in einer Partie wiederholt sich eine Vorlage
-   erst, wenn der Vorrat aufgebraucht ist; kürzlich gesehene Vorlagen (Verlauf im Browser) kommen seltener.
+   Die Erstauswahl hat Vorrang vor den Rerolls. Jede Zuteilung verbraucht eine ID aus dem passenden
+   Vorrat. In einer persönlichen Warteschlange kommt jede ID höchstens einmal vor. In gemischten
+   Runden ist nach Möglichkeit eine von vier Zuteilungen animiert. Kürzlich gesehene Vorlagen und
+   ähnliche Motive kommen seltener.
 3. **Editor:** beliebig viele Texte, verschieben, drehen, skalieren (Maus, Mausrad, zwei Finger), zwölf
    Schriften, Farbe, Umrandung, Schatten, Deckkraft, Ausrichtung, fett/kursiv, Umbruch, Rückgängig,
    Vorschau, klassisch oben/unten. Gesendet wird nur Text, Position und Format, nie ein Bild.
@@ -92,6 +95,10 @@ Fertige Memes werden nirgends dauerhaft gespeichert. Es gibt keine Galerie.
 **Im Browser:** `memearea.v1` (Einstellungen, Profil, Statistik, Verlauf der gesehenen Vorlagen),
 `spielwerk.lang` (Sprache); in der Sitzung `spielwerk.party.ma` (Raum zum Wiederverbinden),
 `memearea.draft` (Entwurf der laufenden Runde), `memearea.names.<code>`, `memearea.counted`.
+Für das Finale merkt sich der Tab unter `memearea.leader` die ID und Textebenen des bisher
+punktbesten Memes. So bleibt es nach dem Neuladen im selben Tab sichtbar, auch nachdem die
+Einreichungen der früheren Runde aus dem Raum gelöscht wurden. Die Rückkehr zur Lobby oder
+das Verlassen der Partie löscht den Eintrag.
 
 ## 4. Sicherheit
 
@@ -111,12 +118,18 @@ Fertige Memes werden nirgends dauerhaft gespeichert. Es gibt keine Galerie.
 
 ### 5.1 Mitgelieferte Sammlung
 
-Echte Fotos und Kunstwerke von Wikimedia Commons mit freier Lizenz (gemeinfrei, CC0, CC BY, CC BY-SA),
-von Hand ausgewählt, keine KI-Bilder. Die vollständige Liste mit Urheber, Lizenz und Quelle steht in
-[memearea-vorlagen.md](memearea-vorlagen.md) (wird erzeugt). Im Spiel: Menü › Quellen & Lizenzen,
-Name und Quelle unter jedem Bild, Quellenangabe beim Herunterladen.
+Die [aktive Auswahl mit Quellen und Lizenzen](../games/memearea/MEDIEN.md) umfasst Fotos,
+stumme Loops und Kunstwerke von Wikimedia Commons. Im Spiel sind die Angaben unter
+**Menü › Quellen & Lizenzen** sowie an der jeweiligen Vorlage zu finden.
 
-Weitere Vorlagen hinzufügen:
+`data/rotation.js` wählt die weiterverwendeten IDs aus dem Grundbestand und ergänzt
+`data/moments.js`. Archivierte IDs und Dateien bleiben für frühere Referenzen erhalten.
+Beim Laden einer Zuteilung wird bei Bedarf die kleinere Kopie derselben ID verwendet.
+Die Bildfolge, die Positionen der Texte und das Zeitraster bleiben dabei gleich.
+
+Das folgende Werkzeug aktualisiert nur den Grundbestand und seine
+[erzeugte Quellenliste](memearea-vorlagen.md). Für die Rotation zusätzlich das Motiv prüfen,
+die Auswahl und Quellen ergänzen sowie die passende Reserve und bei Loops ein Standbild anlegen.
 
 ```sh
 # 1. Zeile in tools/memes/sources.json ergänzen, z. B.
@@ -184,8 +197,8 @@ Grobe Schätzung, gemessen an den Datenmengen der Simulationstests:
   Bekannte Templates zusätzlich etwa 0,1 MB je Bild und Mitspieler (nur in deinen privaten Partien).
 - **Firestore:** beim Öffnen 2 Lesezugriffe (Sammlungs-Änderungen, Community-Verzeichnis), je
   Community-Vorlage im Spiel 1 Lesezugriff, je Einreichung oder Meldung 2 Schreibzugriffe.
-- **GitHub Pages:** die Vorlagenbilder (Ø etwa 50 KB) lädt jeder Browser nur, wenn sie drankommen;
-  pro Partie etwa 0,5–1,5 MB.
+- **GitHub Pages:** Im Mittel belegen Standbilder 60 KiB und Bildfolgen 373 KiB.
+  Der Browser lädt die benötigten Vorlagen und wenige direkt folgende Motive vor.
 - **Gleichzeitige Verbindungen:** jedes offene Spiel (auch Wabbelball und die Seite selbst) zählt zu den
   100 gleichzeitigen Verbindungen der Realtime Database.
 
@@ -194,6 +207,7 @@ Grobe Schätzung, gemessen an den Datenmengen der Simulationstests:
 | Test | Was | Wie |
 |---|---|---|
 | `tests/memearea.test.mjs` | Auswahl, Punkte, Filter, Netzformat, Ebenen, GIF-Kodierung, Texte DE/EN, Katalog | `node tests/memearea.test.mjs` (Teil von `npm run test:all`) |
+| `games/memearea/tests/media.test.mjs` | IDs, Quellen, WebP-Abmessungen, Reserven, Laufzeiten, Zuteilung und Textebenen | `node --test games/memearea/tests/media.test.mjs` |
 | `tests/rules/memearea.test.mjs` | ganze Partien mit simulierten Spielern gegen den Firebase-Emulator mit den echten Regeln: Lobby, Code, Spielersuche, Host-Wechsel, Verbindungsabbruch, Wiederkehr, Zeitabläufe, Stimmen +/−/neutral, Gleichstand, Meme Buddy, Zuschauer, Entfernen, Aufräumen, Zugriffsschutz, bekannte Templates, Firestore-Sammlungen | `cd tests/rules && npm test` (braucht Java) |
 | `tests/rules/rules.test.mjs` | übrige Regeln der Seite | wie oben |
 

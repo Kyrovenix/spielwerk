@@ -59,6 +59,7 @@ export class MemeNet {
     this.results = new Map(); // rk -> { round, score }
     this.myVotes = {}; this.myBuddy = null; this.submitted = null;
     this.used = '';
+    this.lastDeal = null;
     this.offs = [];
     this.error = ''; this.notice = '';
     this.hostBusy = false;
@@ -266,6 +267,8 @@ export class MemeNet {
     this.st = st;
     const newRound = st.rk && st.rk !== prev.rk;
     if (st.ph === 'lobby') {
+      this.used = '';
+      this.lastDeal = null;
       if (prev.ph !== 'lobby') { this.round = null; this.rk = ''; this.queue = []; this.subs.clear(); this.results.clear(); this.submitted = null; this.mySub = null; this.ready = false; this.pushPresence(); }
       this.shown = st;
       this.emit('state', { prev });
@@ -274,7 +277,10 @@ export class MemeNet {
     // came in while a game was running: the finished rounds first
     if (!this.caughtUp) { this.caughtUp = true; await this.catchUp(st); }
     if (newRound || (st.ph === 'create' && this.rk !== st.rk)) await this.enterRound(st);
-    if (st.ph === 'vote' && (prev.ph !== 'vote' || prev.rk !== st.rk)) await this.enterVote(st);
+    // enterRound clears subs. When reconnecting straight into results, restore the
+    // submitted media IDs and layers afterwards, just as on the way into voting.
+    if ((st.ph === 'vote' && (prev.ph !== 'vote' || newRound)) ||
+        (['results', 'final'].includes(st.ph) && st.rk && !this.subs.size)) await this.enterVote(st);
     if ((st.ph === 'results' || st.ph === 'final') && st.rk && !this.results.has(st.rk)) await this.loadResults(st.rk);
     if (st.ph === 'final') await this.loadAllResults(st);
     this.shown = st;
@@ -285,7 +291,6 @@ export class MemeNet {
     const n = roundNum(st.rk);
     const done = st.ph === 'results' || st.ph === 'final' ? n : n - 1;
     for (let i = 1; i <= done; i++) await this.loadResults(roundKey(i));
-    if (st.ph === 'vote' || st.ph === 'reveal') await this.enterVote(st);
   }
 
   async enterRound(st) {
@@ -475,7 +480,7 @@ export class MemeNet {
   // Only an admin who hosts a private lobby can deal them; the rules check the same (cfg/xt, xi).
   extAllowed() { return this.isHost && !this.meta.pub && this.cfg.xt > 0 && !!this.env.ext?.allowed?.(); }
   // the pictures of the dealt well-known templates go into the room, before the round starts
-  async putExt(as, catalog) {
+  async putExt(as) {
     const want = [...new Set(Object.values(as).flat().filter((id) => id.startsWith('x_')))].filter((id) => !this.xiDone.has(id));
     const failed = new Set();
     for (let i = 0; i < want.length; i += 4) {
@@ -488,13 +493,7 @@ export class MemeNet {
         } catch (e) { failed.add(id); console.warn('Meme Area: bekanntes Template', id, e?.code || e); }
       }));
     }
-    if (!failed.size) return;
-    // what could not be shared is replaced by a free template
-    const free = catalog.filter((t) => !t.x && !t.off).map((t) => t.id);
-    for (const s of Object.keys(as)) {
-      as[s] = as[s].filter((id) => !failed.has(id));
-      if (!as[s].length && free.length) as[s] = [free[Math.floor(Math.random() * free.length)]];
-    }
+    return failed.size === 0;
   }
   // every device: the picture of a well-known template from the room
   async loadExt(id) {
@@ -506,6 +505,8 @@ export class MemeNet {
   }
 
   becameHost() {
+    this.used = '';
+    this.lastDeal = null;
     this.hostSince = Date.now();
     this.lastBeat = 0;
     this.emit('host', this.seat);
@@ -523,14 +524,23 @@ export class MemeNet {
     if (eff.xt) { try { catalog = catalog.concat(await this.env.ext.list()); } catch { eff.xt = 0; } }
     const perSeat = 1 + (eff.same ? 0 : eff.rr);
     let used = this.used;
-    if (!used) { try { used = String((await h.get('used')) || ''); } catch { used = ''; } }
+    let previous = this.lastDeal?.n === n - 1 ? this.lastDeal.as : null;
+    if (n > 1 && !previous) {
+      try { [used, previous] = await Promise.all([h.get('used'), h.get(`as/${roundKey(n - 1)}`)]); }
+      catch { this.emit('error', 'start'); return false; }
+    }
     const usedList = used ? used.split(',') : [];
     const sd = this.st.sd || randomId(10);
-    const pick = pickRound({ catalog, eff, seats: present, perSeat, used: usedList, recent: this.env.recent?.() || [], seed: `${sd}:${rk}` });
+    const deal = () => pickRound({ catalog, eff, seats: present, perSeat, used: usedList, previous, recent: this.env.recent?.() || [], seed: `${sd}:${rk}` });
+    let pick = deal();
+    if (!pick.empty && eff.xt && !await this.putExt(pick.as)) {
+      // Retry on the host only, within the same categories and mode, before publishing any IDs.
+      catalog = catalog.filter((t) => !t.x || this.xiDone.has(t.id));
+      pick = deal();
+    }
     if (pick.empty) { await this.backToLobby('empty'); return false; }
-    if (eff.xt) await this.putExt(pick.as, catalog);
     const ids = roundIds(pick.as);
-    const nextUsed = [...usedList.filter((x) => !ids.includes(x)), ...ids].slice(-1500).join(',');
+    const nextUsed = pick.nextUsed.slice(-1500).join(',');
     const up = {
       st: { ph: 'create', rk, n, N: this.cfg.rounds, d: this.now() + this.T.intro + eff.ct * 1000, sd, m: this.cfg.mode, msg: '' },
       [`rnd/${rk}/pl`]: seatStr(present.sort(byNum)), [`rnd/${rk}/rr`]: perSeat - 1, [`rnd/${rk}/ct`]: eff.ct,
@@ -544,6 +554,7 @@ export class MemeNet {
     if (n === 1) { const seats = this.env.seatsString(this.cfg.max, this.cfg.spec, this.cfg.late); if (seats !== this.meta.s) up['meta/s'] = seats; }
     try { await h.update(up); } catch (e) { console.warn('Meme Area: Runde nicht gestartet', e?.code || e); this.emit('error', 'start'); return false; }
     this.used = up.used;
+    this.lastDeal = { n, as: pick.as };
     this.env.remember?.(ids);
     // the memes of the round before are no longer needed (their votes stay for the points)
     if (n > 1) h.update({ [`sub/${roundKey(n - 1)}`]: null, [`as/${roundKey(n - 1)}`]: null }).catch(() => {});

@@ -3,7 +3,7 @@
 import { h, button, icon, fmtPts, fmtNum, ptsClass, countTo } from './dom.js';
 import { t } from '../i18n.js';
 import { rank } from '../core/scoring.js';
-import { roundNum } from '../core/protocol.js';
+import { cleanSub, roundNum } from '../core/protocol.js';
 import { avatarEl } from './lobby.js';
 import { memeCanvas } from './vote.js';
 import { downloadDialog, reportDialog } from './dialogs.js';
@@ -53,7 +53,7 @@ function memeCard(app, m, sub, place, rk, opts = {}) {
   const holder = h('div', { style: { minHeight: '120px', display: 'grid', placeItems: 'center' } }, h('span', { class: 'ma-spin' }));
   card.append(holder);
   if (sub && !app.hiddenMemes.has(`${rk}:${m.seat}`)) {
-    memeCanvas(app, sub, { maxW: opts.maxW || 420, maxH: opts.maxH || 320, animate: false }).then((c) => {
+    memeCanvas(app, sub, { maxW: opts.maxW || 420, maxH: opts.maxH || 320 }).then((c) => {
       holder.replaceChildren(c);
       c.addEventListener('click', () => bigView(app, sub));
     }).catch(() => holder.replaceChildren(h('span', { class: 'ma-note', text: '—' })));
@@ -75,13 +75,48 @@ function memeCard(app, m, sub, place, rk, opts = {}) {
 function bigView(app, sub) {
   const wrap = h('div', { class: 'ma-preview', role: 'dialog' });
   const r = app.root.getBoundingClientRect();
-  memeCanvas(app, sub, { maxW: r.width - 40, maxH: r.height - 40 }).then((c) => {
+  memeCanvas(app, sub, { maxW: r.width - 40, maxH: r.height - 40, animate: true }).then((c) => {
     wrap.append(c);
     const close = () => { c.stop(); wrap.remove(); };
     wrap.addEventListener('click', close);
     wrap.addEventListener('ma-close', close);
   });
   app.root.append(wrap);
+}
+
+// The room deletes a submission when the next round starts. Keep only the
+// leading ID and layers in this tab for a reload, never the pixels or scores.
+const LEADER = 'memearea.leader';
+export function clearLeader() {
+  try { sessionStorage.removeItem(LEADER); } catch { /* unavailable */ }
+}
+
+function leadingMeme(app) {
+  const n = app.net;
+  let best;
+  for (const [rk, res] of [...n.results].sort(([a], [b]) => roundNum(a) - roundNum(b))) {
+    for (const m of res.score.memes) {
+      if (!best || m.pts > best.pts) best = { pts: m.pts, seat: m.seat, rk };
+    }
+  }
+  for (const [rk, res] of n.results) if (rk !== best?.rk) delete res.winner;
+  if (!best || app.hiddenMemes.has(`${best.rk}:${best.seat}`)) { clearLeader(); return null; }
+  const { rk, seat } = best;
+  const key = `${n.code}:${n.st.sd}:${rk}:${seat}`;
+  // Always decide the winner from the room's actual scores, including ties.
+  const res = n.results.get(rk);
+  if (rk === n.rk) {
+    res.winner = n.subs.get(seat);
+    if (res.winner && n.st.n < n.st.N) {
+      try { sessionStorage.setItem(LEADER, JSON.stringify({ key, sub: res.winner })); } catch { /* memory only */ }
+    } else clearLeader();
+  } else if (!res.winner) {
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(LEADER) || 'null');
+      if (cached?.key === key) res.winner = cleanSub(cached.sub);
+    } catch { /* no previous submission in this tab */ }
+  }
+  return { ...best, name: n.nameOf(seat, rk), sub: res.winner };
 }
 
 export function resultsView(app) {
@@ -98,9 +133,7 @@ export function resultsView(app) {
   placed.forEach((m, i) => list.append(memeCard(app, m, n.subs.get(m.seat), m.rank, rk, { delay: i * 120 })));
   if (!memes.length) list.append(h('p', { class: 'ma-note', text: t('round.noMemes') }));
   left.append(list);
-  // the memes of this round for the "meme of the game"
-  app.gameMemes ||= new Map();
-  for (const m of memes) { const sub = n.subs.get(m.seat); if (sub) app.gameMemes.set(`${rk}:${m.seat}`, { pts: m.pts, seat: m.seat, name: n.nameOf(m.seat, rk), sub, rk }); }
+  leadingMeme(app);
   const rows = scoreRows(app, rk);
   const right = h('section', { class: 'ma-panel' }, h('h2', { text: t('res.board') }), board(app, rows));
   const foot = h('div', { class: 'ma-row', style: { justifyContent: 'flex-end' } });
@@ -161,9 +194,8 @@ export function finalView(app) {
   el.append(pod);
   const me = rows.find((r) => r.me);
   if (me) el.append(h('p', { class: 'ma-note', style: { textAlign: 'center', fontSize: '16px' }, text: t('final.you', me.rank) }));
-  // the meme of the game
-  const best = [...(app.gameMemes?.values() || [])].sort((a, b) => b.pts - a.pts)[0];
-  if (best) {
+  const best = leadingMeme(app);
+  if (best?.sub) {
     const holder = h('div');
     memeCanvas(app, best.sub, { maxW: 300, maxH: 260 }).then((c) => holder.replaceChildren(c)).catch(() => {});
     el.append(h('section', { class: 'ma-panel' }, h('h2', { text: t('final.best') }),

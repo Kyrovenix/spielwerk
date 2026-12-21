@@ -1,4 +1,4 @@
-// Templates: loading, frames and drawing. Three kinds, one interface:
+// Templates: loading, frames and drawing. Four kinds, one interface:
 //   picture     a WebP/JPEG file in games/memearea/tpl/ (static)
 //   film strip  a WebP file with all frames of an animation side by side (an: { n, cols, d })
 //   upload      a template from the community (Firestore memeTpl/<id>, base64), PNG/JPEG/WebP or GIF
@@ -30,6 +30,7 @@ export class Template {
   }
   get animated() { return this.rects.length > 1; }
   get frames() { return this.rects.length; }
+  get still() { return this.entry?.still ?? 0; }
   frameAt(ms) {
     if (!this.animated) return 0;
     let t = ((ms % this.total) + this.total) % this.total;
@@ -53,8 +54,9 @@ function loadImage(url, low = false) {
     const img = new Image();
     img.decoding = 'async';
     if (low) img.fetchPriority = 'low';
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('image'));
+    const timeout = setTimeout(() => { img.removeAttribute('src'); reject(new Error('timeout')); }, 8000);
+    img.onload = () => { clearTimeout(timeout); resolve(img); };
+    img.onerror = () => { clearTimeout(timeout); reject(new Error('image')); };
     img.src = url;
   });
 }
@@ -79,14 +81,24 @@ function sheetFrom(w, h, frames) {
   return { c, rects };
 }
 
+// One assignment, two encodings. A client with a failed request gets the same
+// subject, crop, timeline and logical size as everyone else, without a new draw.
+async function bundledImage(e, low) {
+  try { return await loadImage(new URL(e.f, BASE).href, low); }
+  catch (error) {
+    if (!e.backup) throw error;
+    return loadImage(new URL(e.backup, BASE).href, low);
+  }
+}
+
 async function build(id, low) {
   const e = catalogOf(id);
   if (e && e.f && !e.strip) {
-    const img = await loadImage(new URL(e.f, BASE).href, low);
+    const img = await bundledImage(e, low);
     return new Template({ id, w: e.w || img.naturalWidth, h: e.h || img.naturalHeight, src: img, rects: [[0, 0, img.naturalWidth, img.naturalHeight]], delays: [0], entry: e });
   }
   if (e && e.f && e.strip) {
-    const img = await loadImage(new URL(e.f, BASE).href, low);
+    const img = await bundledImage(e, low);
     const n = e.strip.n, cols = e.strip.cols || n, rows = Math.ceil(n / cols);
     const fw = img.naturalWidth / cols, fh = img.naturalHeight / rows;
     const rects = Array.from({ length: n }, (_, i) => [(i % cols) * fw, Math.floor(i / cols) * fh, fw, fh]);

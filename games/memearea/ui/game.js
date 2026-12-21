@@ -11,7 +11,7 @@ import { roundNum } from '../core/protocol.js';
 import { cleanLayers } from '../core/layers.js';
 import { Editor } from './editor.js';
 import { voteView } from './vote.js';
-import { resultsView, finalView } from './results.js';
+import { resultsView, finalView, clearLeader } from './results.js';
 import { avatarEl } from './lobby.js';
 import { riseReaction } from './fx.js';
 import { REACTIONS } from '../core/protocol.js';
@@ -91,7 +91,7 @@ export function gameScreen(app) {
     },
     key(e) { view?.key?.(e); },
     relang() { key = ''; render(); },
-    destroy() { clearInterval(ticker); try { view?.destroy?.(); } catch (e) { console.warn(e); } },
+    destroy() { clearInterval(ticker); clearLeader(); try { view?.destroy?.(); } catch (e) { console.warn(e); } },
   };
 }
 
@@ -138,11 +138,13 @@ function createView(app) {
   const own = d0 && d0.code === n.code && d0.rk === st.rk && d0.d === st.d ? d0 : null;
   const mine = n.submitted === st.rk ? n.mySub : null;
   let index = own ? Math.min(own.k || 0, n.queue.length - 1) : mine ? mine.k : 0;
-  const layers = own ? cleanLayers(own.L) : mine ? cleanLayers(mine.L) : [];
+  let layers = own ? cleanLayers(own.L) : mine ? cleanLayers(mine.L) : [];
+  let loading = false, sending = false, edited = !!(mine && own);
   const rerollsLeft = () => Math.max(0, n.queue.length - 1 - index);
   const rerollBtn = button('', async () => {
-    if (!rerollsLeft()) return;
+    if (!rerollsLeft() || loading || sending) return;
     if (editor?.hasText() && !(await confirmDialog(app, t('round.reroll'), t('round.rerollQ'), t('round.reroll')))) return;
+    if (!editor || editor.destroyed || loading || sending || !rerollsLeft()) return;
     index++;
     app.sound.play('reroll');
     editor.setTemplate(index, true);
@@ -150,7 +152,8 @@ function createView(app) {
     drawReroll();
   }, 'cyan sm', 'dice');
   const drawReroll = () => {
-    rerollBtn.disabled = !rerollsLeft();
+    rerollBtn.disabled = loading || sending || !rerollsLeft();
+    submitBtn.disabled = loading || sending;
     rerollBtn.lastChild.textContent = rerollsLeft() ? `${t('round.reroll')} · ${t('round.rerolls', rerollsLeft())}` : t('round.noReroll');
     rerollBtn.hidden = n.queue.length <= 1;
   };
@@ -159,15 +162,35 @@ function createView(app) {
   const head = h('div', { class: 'ma-ed-head' }, h('b', { text: MODES[n.cfg.mode]?.same ? t('round.sameTpl') : t('round.create') }), timerBar, rerollBtn);
   const body = h('div');
   el.append(head, body);
-  preload(n.queue.slice(0, 2));
+  const retry = button(t('common.retry'), () => editor?.setTemplate(index, false), 'ghost');
+  retry.hidden = true;
+  // If neither copy is readable, only use another slot the host actually assigned.
+  // The submission still contains the exact slot and ID seen in this editor.
+  const onLoadError = (i) => {
+    app.toast(t('round.loadError'), 'warn');
+    if (i + 1 < n.queue.length) {
+      index = i + 1;
+      editor.setTemplate(index);
+    } else if (editor.tpl) {
+      index = n.queue.indexOf(editor.tpl.id);
+      editor.setTemplate(index, false);
+    } else {
+      retry.hidden = false;
+    }
+    saveDraft();
+  };
 
   const openEditor = () => {
     body.replaceChildren();
-    editor = new Editor(app, { queue: n.queue, index, layers: editor ? editor.layers : layers, onChange: () => { saveDraft(); if (n.submitted === st.rk) edited = true; } });
-    body.append(editor.el, h('div', { class: 'ma-submitbar', style: { marginTop: '12px' } }, submitBtn));
+    preload(n.queue.slice(index, index + 2));
+    editor = new Editor(app, {
+      queue: n.queue, index, layers, onLoadError,
+      onLoading: (value) => { loading = value; if (value) retry.hidden = true; drawReroll(); },
+      onChange: () => { saveDraft(); if (n.submitted === st.rk) edited = true; },
+    });
+    body.append(retry, editor.el, h('div', { class: 'ma-submitbar', style: { marginTop: '12px' } }, submitBtn));
     drawReroll();
   };
-  let edited = false;
   const showDone = () => {
     body.replaceChildren();
     rerollBtn.hidden = true; // back with "edit again"
@@ -177,13 +200,18 @@ function createView(app) {
     body.append(done);
   };
   async function submit(auto) {
-    if (!editor) return;
+    if (!editor || loading || sending || !editor.tpl || editor.tpl.id !== n.queue[index]) return;
     if (!editor.hasText()) { if (!auto) { app.toast(t('round.noText'), 'warn'); app.sound.play('error'); } return; }
-    submitBtn.disabled = true;
+    sending = true;
+    drawReroll();
+    layers = cleanLayers(editor.layers);
     const ok = await n.submit(index, editor.layers, editor.layouts());
-    submitBtn.disabled = false;
+    sending = false;
+    if (editor.destroyed) return;
+    drawReroll();
     if (!ok) { if (!auto) app.toast(t('net.err.submit'), 'err'); return; }
     edited = false;
+    writeDraft(null);
     app.sound.play('submit');
     if (auto) app.toast(t('round.autoSent'));
     else { editor.destroy(); editor = null; showDone(); }
@@ -211,7 +239,7 @@ function createView(app) {
       timerBar.classList.toggle('low', left < 10000);
       if (left < 10000 && left > 9000 && !warned) { warned = true; app.toast(t('round.hurry'), 'warn'); }
       // time is up: what is there is sent (also changes after an earlier submit)
-      if (left < 1500 && !autoSent && editor && (n.submitted !== st.rk || edited)) { autoSent = true; submit(true); }
+      if (left < 1500 && !autoSent && editor && !loading && !sending && (n.submitted !== st.rk || edited)) { autoSent = true; submit(true); }
     },
     update(what) { if (what === 'peers' && done) { const p = done.querySelector('.ma-progress-av')?.parentElement; p?.replaceWith(progress()); } },
     key(e) { editor?.key(e); },

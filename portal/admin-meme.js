@@ -272,22 +272,26 @@ async function extTab(el, ctx) {
 
 async function catalogTab(el, ctx) {
   const d = await getDb();
-  if (!cache.catalog) cache.catalog = await fetch(new URL('../games/memearea/data/catalog.json', import.meta.url), { cache: 'no-cache' }).then((r) => r.json());
+  if (!cache.catalog) {
+    const { bundledTemplates } = await import('../games/memearea/data/rotation.js');
+    const base = await fetch(new URL('../games/memearea/data/catalog.json', import.meta.url), { cache: 'no-cache' }).then((r) => r.json());
+    cache.catalog = bundledTemplates(base.t || []).filter((e) => !e.archived);
+  }
   const s = await d.doc('memeCfg/catalog').get();
   const cfg = s.exists ? s.data() : {};
   const off = cfg.off || {}, cats = cfg.cats || {};
-  const all = cache.catalog.t || [];
+  const all = cache.catalog;
   const draw = () => {
     const q = filterQ.toLowerCase();
-    const list = all.filter((e) => (!filterCat || (cats[e.id] || e.c.join(',')).split(',').includes(filterCat)) && (!q || `${e.id} ${e.n.join(' ')} ${e.a || ''}`.toLowerCase().includes(q)));
-    el.innerHTML = `<section class="sw-panel"><div class="sw-panel-h"><h2>Mitgelieferte Vorlagen</h2><span class="sw-note">${all.length} Vorlagen · ${Object.keys(off).length} abgeschaltet</span></div>
-      <p class="sw-note">Diese Vorlagen liegen im Repository (games/memearea/tpl, Quellen und Lizenzen in docs/memearea-vorlagen.md). Hier kannst du einzelne abschalten oder ihre Kategorien ändern; das gilt sofort für alle. Ganz entfernen: Datei und Eintrag im Repository löschen (siehe docs/memearea.md).</p>
+    const list = all.filter((e) => (!filterCat || (filterCat === 'gif' && e.an) || (cats[e.id] || e.c.join(',')).split(',').includes(filterCat)) && (!q || `${e.id} ${e.n.join(' ')} ${e.a || ''}`.toLowerCase().includes(q)));
+    el.innerHTML = `<section class="sw-panel"><div class="sw-panel-h"><h2>Mitgelieferte Vorlagen</h2><span class="sw-note">${all.length} Vorlagen · ${all.filter((e) => off[e.id]).length} abgeschaltet</span></div>
+      <p class="sw-note">Quellen und Lizenzen stehen in games/memearea/MEDIEN.md. Hier kannst du Vorlagen abschalten und Kategorien ändern. Archivierte Vorlagen bleiben für laufende Partien über ihre ID verfügbar.</p>
       <div class="sw-row sw-ptools"><input type="search" id="sw-mc-q" placeholder="Suchen" value="${esc(filterQ)}" aria-label="Vorlage suchen">
         <select class="sw-pick" id="sw-mc-cat" aria-label="Kategorie"><option value="">Alle Kategorien</option>${CATS.map(([k, l]) => `<option value="${k}"${k === filterCat ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
       <div class="sw-plist">${list.slice(0, 200).map((e) => `
         <div class="sw-prow" data-id="${esc(e.id)}">
           <div class="sw-prow-id" style="display:grid;grid-template-columns:72px minmax(0,1fr);gap:10px;align-items:center">
-            ${e.f ? `<img src="games/memearea/tpl/${esc(e.f)}" alt="" loading="lazy" style="width:72px;height:54px;object-fit:cover;border-radius:6px;background:#000">` : '<span class="sw-chip2">–</span>'}
+            ${e.f ? `<img src="games/memearea/tpl/${esc(e.poster || e.f)}" alt="" loading="lazy" style="width:72px;height:54px;object-fit:contain;border-radius:6px;background:#000">` : '<span class="sw-chip2">–</span>'}
             <span><strong>${esc(e.n[0])}</strong> <span class="sw-tagx">${esc(e.id)}${e.an ? ' · animiert' : ''}</span>${off[e.id] ? ' <span class="sw-chip2 sw-chip-warn">abgeschaltet</span>' : ''}
             <small style="display:block">${(cats[e.id] || e.c.join(',')).split(',').map((k) => esc(CAT_NAME[k] || k)).join(', ')}${cats[e.id] ? ' (geändert)' : ''} · ${esc(e.a || '')}</small></span>
           </div>
@@ -346,7 +350,7 @@ async function reportsTab(el, ctx) {
   // draw the reported memes with the game's own renderer
   if (list.some((r) => r.spec)) {
     try {
-      const [{ drawMeme }, tplMod, fonts, cat, layersMod] = await Promise.all([import('../games/memearea/render/meme.js'), import('../games/memearea/render/template.js'), import('../games/memearea/render/fonts.js'), import('../games/memearea/data/catalog.js'), import('../games/memearea/core/layers.js')]);
+      const [{ drawMeme, captionFrame, beginFrame }, tplMod, fonts, cat, layersMod] = await Promise.all([import('../games/memearea/render/meme.js'), import('../games/memearea/render/template.js'), import('../games/memearea/render/fonts.js'), import('../games/memearea/data/catalog.js'), import('../games/memearea/core/layers.js')]);
       await cat.loadCatalog(d).catch(() => null);
       tplMod.setTemplateSources({
         entry: cat.entryOf,
@@ -364,10 +368,11 @@ async function reportsTab(el, ctx) {
           await fonts.ensureFonts(L);
           const c = document.createElement('canvas');
           const k = Math.min(1, 600 / Math.max(tpl.w, tpl.h));
-          c.width = Math.round(tpl.w * k); c.height = Math.round(tpl.h * k);
+          const frame = captionFrame(tpl, L);
+          c.width = Math.round(tpl.w * k); c.height = Math.round(frame.h * k);
           c.style.cssText = 'width:100%;border-radius:10px;background:#000';
-          const cx = c.getContext('2d'); cx.setTransform(k, 0, 0, k, 0, 0);
-          drawMeme(cx, tpl, 0, L, tpl.w, tpl.h, { wrap: false });
+          const cx = c.getContext('2d'); beginFrame(cx, tpl, frame);
+          drawMeme(cx, tpl, tpl.still, L, tpl.w, tpl.h, { wrap: false });
           holder.replaceChildren(c);
         } catch { holder.textContent = 'Meme konnte nicht gezeichnet werden.'; }
       }
