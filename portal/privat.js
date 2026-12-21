@@ -5,6 +5,16 @@ const el=id=>document.getElementById(id);
 const local=/^(127\.0\.0\.1|localhost)$/.test(location.hostname)&&new URLSearchParams(location.search).has('emu');
 const back=local?'../?emu':'../';
 const leave=()=>location.replace(back);
+const notices=new Map([
+  ['socket','Die Verbindung zum lokalen Host wurde unterbrochen. Lass das schwarze Fenster offen und kopple erneut.'],
+  ['replaced','Ein anderer Spieltab hat die Station übernommen oder geschlossen. Verwende den aktiven Tab oder kopple erneut.'],
+  ['presence','Spielwerk konnte die aktuelle Station nicht bestätigen. Prüfe deine Internetverbindung und die eigene Freigabe.'],
+  ['offers','Spielwerk kann keine Gastanfragen empfangen. Prüfe die Adminfreigabe und die Firestore-Regeln für die Station.'],
+  ['refresh','Der Hoststatus konnte nicht erneuert werden. Prüfe, ob Spielwerk noch verbunden ist.'],
+  ['account','Spielwerk konnte die Anmeldung nicht erneuern. Bitte melde dich erneut an.'],
+  ['message','Der lokale Host und die Spielseite konnten keine Spieldaten austauschen. Lade die Seite neu.'],
+  ['module','Der Browser konnte das Spiel nicht laden. Lade die Seite mit Strg+F5 neu, bevor du erneut koppelst.']
+]);
 el('return').href=back;
 function unavailable(){
   el('title').textContent='Spielwerk';
@@ -100,13 +110,15 @@ async function main(){
     }
   }
   if(admin){
-    panel.open=location.hash==='#koppeln'||location.hash==='#getrennt';
-    if(location.hash==='#getrennt')problem.textContent='Die Kopplung wurde getrennt. Lass das Hostfenster offen und verwende einen neuen Code.';
+    const reason=location.hash.split('-')[1]||'socket';
+    const lost=location.hash==='#getrennt'||location.hash.startsWith('#getrennt-');
+    panel.open=location.hash==='#koppeln'||lost;
+    if(lost)problem.textContent=notices.get(reason)||notices.get('socket');
     panel.addEventListener('toggle',()=>{
       if(active||going)return;
       history.replaceState(null,'',here+(panel.open?'#koppeln':''));
       if(!panel.open){el('secret').value='';problem.textContent=''}
-      showStatus();
+      watchStatus();showStatus();
     });
     panel.querySelector('summary').addEventListener('click',e=>{if(busy)e.preventDefault()});
     addEventListener('hashchange',()=>{
@@ -117,12 +129,19 @@ async function main(){
     });
     if(panel.open)el('secret').focus({preventScroll:true});
   }
-  const stop=F.onSnapshot(ref(c,'nsPresence','current'),{includeMetadataChanges:true},d=>{
-    if(current(d)){last=d.data();offline=false}
-    else if(!d.metadata.hasPendingWrites){last=null;offline=true}
-    if(online(last))checkOwner(last.session);
-    showStatus();
-  },()=>{last=null;offline=true;showStatus()});
+  let unsubscribe=null;
+  function stop(){unsubscribe?.();unsubscribe=null}
+  function watchStatus(){
+    if(panel?.open||active||going){stop();last=null;return}
+    if(unsubscribe)return;
+    unsubscribe=F.onSnapshot(ref(c,'nsPresence','current'),{includeMetadataChanges:true},d=>{
+      if(current(d)){last=d.data();offline=false}
+      else if(!d.metadata.hasPendingWrites){last=null;offline=true}
+      if(online(last))checkOwner(last.session);
+      showStatus();
+    },()=>{last=null;offline=true;showStatus()});
+  }
+  watchStatus();
   const timer=setInterval(showStatus,2500);
   function lock(message){
     busy=true;button.disabled=true;problem.textContent='';
@@ -155,24 +174,25 @@ async function main(){
   if(admin)el('couple').onsubmit=async e=>{
     e.preventDefault();
     if(active||going||busy||!panel.open)return;
+    stop();
     const key=el('secret').value.trim(),wan=el('wan').checked;
     el('secret').value='';
     lock('Verbindung zum Host auf diesem PC wird geöffnet …');
     const progress=message=>{if(busy&&!going&&!active)status.textContent=message};
-    const disconnected=()=>{
+    const disconnected=cause=>{
       if(going)return;
       going=true;
-      history.replaceState(null,'',here+'#getrennt');
+      history.replaceState(null,'',here+'#getrennt-'+(notices.has(cause)?cause:'socket'));
       location.reload();
     };
     try{
-      const {couple}=await import('./kopplung.js?v=22');
+      const {couple}=await import('./kopplung.js?v=23');
       if(going)return;
       localHost=await couple(c,user,grant,key,wan,disconnected,progress);
       if(going){localHost.close();return}
       await enter(localHost.connect);
     }catch(err){
-      if(localHost){localHost.close();return}
+      if(localHost){localHost.close('module');return}
       unlock(err.message||'Kopplung fehlgeschlagen. Bitte den lokalen Host prüfen.');
     }
   };

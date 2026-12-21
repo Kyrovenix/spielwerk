@@ -19,7 +19,7 @@ export async function couple(c,user,grant,password,wan,onDisconnect,progress=()=
   function send(msg){
     if(!closed&&ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify(msg));
   }
-  function finish(msg='Host getrennt. Erneut mit der lokalen Auswertung koppeln.'){
+  function finish(msg='Host getrennt. Erneut mit der lokalen Auswertung koppeln.',cause='socket'){
     if(closed)return;
     closed=true;clearTimeout(timeout);
     for(const f of dispose)f();
@@ -28,16 +28,18 @@ export async function couple(c,user,grant,password,wan,onDisconnect,progress=()=
     if(active){
       // Eine neuere Sitzung darf vom alten Tab nicht abgemeldet werden.
       const doc=ref(c,'nsPresence','current');
-      c.F.runTransaction(c.fs,async tx=>{
+      const removed=c.F.runTransaction(c.fs,async tx=>{
         const previous=await tx.get(doc);
         if(previous.data()?.session===session)tx.delete(doc);
       }).catch(()=>{});
-      if(!hiding)onDisconnect(msg);
+      // Bei einer aktiven Seite das Abmelden abschliessen, bevor der Tab neu lädt.
+      if(!hiding)Promise.race([removed,new Promise(resolve=>setTimeout(resolve,1400))])
+        .then(()=>{if(!hiding)onDisconnect(cause)});
     }else reject(Error(msg));
     password='';
   }
-  function every(ms,fn){
-    const timer=setInterval(()=>fn().catch(()=>finish()),ms);
+  function every(ms,fn,cause){
+    const timer=setInterval(()=>fn().catch(()=>finish(undefined,cause)),ms);
     dispose.push(()=>clearInterval(timer));
   }
   const live=async()=>{
@@ -50,6 +52,23 @@ export async function couple(c,user,grant,password,wan,onDisconnect,progress=()=
     });
   };
   const proof=()=>sendDoc(c,'nsHostProof',uid,{session,link:hostLink,grant});
+  // Ein laufender Firestore-Stream kann nach einem Schreibabschluss noch die
+  // vorherige Sitzung melden. Bei Widerspruch nur den Serverstand verwenden.
+  const currentSession=()=>c.F.runTransaction(c.fs,async tx=>
+    (await tx.get(ref(c,'nsPresence','current'))).data()?.session);
+  let checking=false,repeat=false;
+  async function verifyChange(d){
+    if(closed||d?.session===session)return;
+    if(checking){repeat=true;return}
+    checking=true;
+    try{
+      do{
+        repeat=false;
+        if(await currentSession()!==session)return finish(undefined,'replaced');
+      }while(repeat&&!closed);
+    }catch{finish(undefined,'presence')}
+    finally{checking=false}
+  }
   const peerInput=(lane,payload)=>send({op:'input',lane,payload});
 
   function localClient(onMessage,onLost,onProgress=()=>{}){
@@ -175,21 +194,21 @@ export async function couple(c,user,grant,password,wan,onDisconnect,progress=()=
       await live();
       if(closed)return;
       active=true;clearTimeout(timeout);
-      every(27000,live);
-      every(25*60000,async()=>{send({op:'refresh',token:await user.getIdToken(true)});await proof()});
+      every(27000,live,'refresh');
+      every(25*60000,async()=>{send({op:'refresh',token:await user.getIdToken(true)});await proof()},'account');
       dispose.push(c.F.onSnapshot(c.F.collection(c.fs,'nsOffers'),{includeMetadataChanges:true},batch=>{
         if(!current(batch))return;
         for(const d of batch.docs)offer(d.id,d.data()).catch(()=>{});
-      },()=>finish('Hostrechte widerrufen oder Verbindung verloren.')));
-      dispose.push(observe(c,'nsPresence','current',d=>{if(d?.session!==session)finish('Ein anderer Host hat die Station übernommen.')},()=>finish()));
-      ok({connect:localClient,close:finish});
+      },()=>finish(undefined,'offers')));
+      dispose.push(observe(c,'nsPresence','current',verifyChange,()=>finish(undefined,'presence')));
+      ok({connect:localClient,close:cause=>finish(undefined,cause)});
       return;
     }
     if(m.op==='pulse'){send({op:'pong'});return}
     if(phase==='paired'&&valid(m.lane))peers.get(m.lane)?.receive(m);
   }
   ws.onopen=()=>{progress('Host auf diesem PC gefunden · Einmalcode wird geprüft …');send({op:'hello',nonce})};
-  ws.onmessage=e=>{try{receive(JSON.parse(e.data)).catch(()=>finish('Freigabe, Adminrolle oder lokale Kopplung ungültig.'))}catch{finish()}};
+  ws.onmessage=e=>{try{receive(JSON.parse(e.data)).catch(()=>finish('Freigabe, Adminrolle oder lokale Kopplung ungültig.','message'))}catch{finish(undefined,'message')}};
   ws.onerror=()=>finish('Der Browser erreicht den Host auf diesem PC nicht. Lass das schwarze Fenster offen, erlaube Spielwerk bei Nachfrage den lokalen Netzwerkzugriff und kopiere einen neuen Code.');
   ws.onclose=()=>finish(active?undefined:'Der Host hat die Kopplung abgelehnt. Zugang und Einmalcode prüfen.');
   window.addEventListener('pagehide',()=>{hiding=true;finish()},{once:true});
