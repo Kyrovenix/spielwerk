@@ -5,6 +5,7 @@
 import { GAMES } from './catalog.js';
 import { siteCfg, BASE, baseBadge, gameState } from './site.js';
 import { account, platform } from '../shared/backend.js';
+import { invitationPanel } from './einladung.js';
 import { lb, cleanName } from '../shared/net.js';
 import * as pause from './pause.js';
 import { memeTab } from './admin-meme.js';
@@ -360,6 +361,7 @@ function drawPlayers(body) {
   const nBan = list.filter((p) => banState(mods.get(p.uid))).length;
   const chip = (k, l) => `<button class="sw-chip" type="button" data-f="${k}" aria-pressed="${filter.kind === k}">${l}</button>`;
   body.innerHTML = `
+    <div id="sw-private-panel"></div>
     <section class="sw-panel">
       <div class="sw-panel-h"><h2>Spieler</h2><span class="sw-note">${list.length} Namen · ${nBan} gesperrt · geladen ${ago(people.at)}</span></div>
       <p class="sw-note">Alle, die auf Spielwerk einen Namen eingegeben oder online gespielt haben, mit und ohne Konto. Ein Gast ist an seinen Browser gebunden: löscht er die Browserdaten, kommt er als neuer Gast wieder.</p>
@@ -372,6 +374,7 @@ function drawPlayers(body) {
       ${rows.length > 300 ? `<p class="sw-note">Es werden die ersten 300 von ${rows.length} gezeigt. Such nach einem Namen.</p>` : ''}
     </section>`;
   const pq = body.querySelector('#sw-pq');
+  invitationPanel(body.querySelector('#sw-private-panel'), list, mods, ask, ctx.toast);
   pq.addEventListener('input', () => { filter.q = pq.value; const pos = pq.selectionStart; drawPlayers(body); const n = body.querySelector('#sw-pq'); n.focus(); n.setSelectionRange(pos, pos); });
   body.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => { filter.kind = b.dataset.f; drawPlayers(body); }));
   body.querySelector('#sw-preload').addEventListener('click', () => { people = null; playersTab(body); });

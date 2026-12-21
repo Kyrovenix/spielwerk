@@ -3,6 +3,7 @@
 import { GAMES, byId, ALIAS } from './catalog.js';
 import { lb, profile } from '../shared/net.js';
 import { platform, account, moderation, directory } from '../shared/backend.js';
+import { followInvitation, paintInvitation } from './einladung.js';
 import { cloud } from '../shared/cloudsave.js';
 import { setupAccountUi, paintAccount, renameDialog, trySetName } from './account.js';
 import { siteCfg, SITE_DOC, applySiteCfg, loadCachedCfg, toStore, gameState } from './site.js';
@@ -458,6 +459,7 @@ const playable = (id) => owner === true || gameState(id) === 0;
 async function bootSite() {
   followOwner();
   account.on(followOwner);
+  followInvitation();
   moderation.on(() => { gate(); renameDialog(); });
   let store = null;
   try { store = await platform.use('db'); } catch { store = null; }
@@ -805,6 +807,7 @@ function gamesFill() {
 function home() {
   // the stage is built again when the list of games changed (a game switched on or off)
   if (!$('sw-hero') || heroList.map((g) => g.id).join() !== shownGames().map((g) => g.id).join()) homeShell(); else heroShow(heroIdx, false);
+  paintInvitation();
   const bn = $('sw-banner');
   if (bn) {
     // drawn again only when the text changed, so the entrance plays once

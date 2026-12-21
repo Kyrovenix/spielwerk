@@ -18,7 +18,8 @@ const TYPES = /\.(html|js|css|svg|jpg|png|webp|json|woff2?)$/i;
 
 const walk = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
 const files = [...FILES.map((f) => join(root, f)).filter((f) => existsSync(f)), ...DIRS.flatMap((d) => walk(join(root, d)))]
-  .filter((f) => f.endsWith('.nojekyll') || TYPES.test(f));
+  .filter((f) => f.endsWith('.nojekyll') || TYPES.test(f)
+    || (relative(root,f).split(sep).join('/').startsWith('portal/einsatz/') && /(\.ttf|\.mp3|-OFL\.txt)$/i.test(f)));
 
 // jede Datei, die eine Seite oder ein Modul mit relativem Pfad lädt, muss dabei sein
 const have = new Set(files.map((f) => relative(root, f).split(sep).join('/')));

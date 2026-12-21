@@ -299,6 +299,99 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ---------- Einladung zu einem privaten Spiel ----------
+    // Positive Freigabe pro bestätigtem Konto. Keine Übernahme von Portal- oder
+    // Administratorrechten als Spielberechtigung. Keine Partie in Firestore.
+    function privateAdmin() { return isAdmin() && notBanned(); }
+    function privateBanExpired(data) {
+      return data.get('bp', false) != true && data.get('bu', request.time) <= request.time;
+    }
+    function privateFree(uid) {
+      let p = /databases/$(database)/documents/mod/$(uid);
+      return !exists(p) || privateBanExpired(get(p).data);
+    }
+    function privateGranted(uid) {
+      let access = get(/databases/$(database)/documents/nsAccess/$(uid));
+      return access != null && access.data.enabled == true && privateFree(uid);
+    }
+    function privateMember() { return verified() && privateGranted(request.auth.uid); }
+    function privateHost() { return isAdmin() && privateGranted(request.auth.uid); }
+    function privateCode(s) { return s is string && s.matches('^[a-f0-9]{32}$'); }
+    function privateLive(session) {
+      let current = get(/databases/$(database)/documents/nsPresence/current);
+      return current != null && current.data.session == session && current.data.at > request.time - duration.value(95, 's');
+    }
+    function privateStation(session) {
+      let uid = request.auth.uid;
+      let proof = get(/databases/$(database)/documents/nsHostProof/$(uid));
+      let access = get(/databases/$(database)/documents/nsAccess/$(uid));
+      return isAdmin() && proof != null && access != null && access.data.enabled == true && privateFree(uid)
+        && proof.data.session == session && proof.data.at > request.time - duration.value(90, 'm')
+        && proof.data.grant == access.data.grant;
+    }
+    function activeStation() {
+      let active = get(/databases/$(database)/documents/nsPresence/current);
+      return active != null && active.data.at > request.time - duration.value(95, 's') && privateStation(active.data.session);
+    }
+    function privateFresh(uid,d) {
+      let access = get(/databases/$(database)/documents/nsAccess/$(uid));
+      return d.at == request.time && privateCode(d.session) && privateCode(d.link)
+        && access.data.enabled == true && d.grant == access.data.grant;
+    }
+    function privateSignal(uid,d) {
+      return d.keys().hasOnly(['session','link','grant','at','sdp']) && privateFresh(uid,d)
+        && privateFree(uid) && privateLive(d.session) && str(d.sdp, 36000) && d.sdp.size() > 10;
+    }
+    match /nsAccess/{uid} {
+      allow get: if (own(uid) && verified() && notBanned()) || privateAdmin();
+      allow list: if privateAdmin();
+      allow create, update: if privateAdmin() && (uid == request.auth.uid
+          || get(/databases/$(database)/documents/players/$(uid)).data.k == 'm')
+        && request.resource.data.keys().hasOnly(['enabled','grant','at'])
+        && request.resource.data.enabled == true && privateCode(request.resource.data.grant)
+        && request.resource.data.at == request.time;
+      allow delete: if privateAdmin();
+    }
+    match /nsPresence/current {
+      allow get: if privateMember();
+      allow create, update: if privateStation(request.resource.data.session) && request.resource.data.keys().hasOnly(['session','at','wan'])
+        && privateCode(request.resource.data.session) && request.resource.data.at == request.time
+        && request.resource.data.wan is bool;
+      allow delete: if privateAdmin();
+    }
+    // Nur dieses Konto kann seine eigene Rolle gegenüber dem lokalen Host belegen.
+    match /nsHostProof/{uid} {
+      allow get: if own(uid) && privateHost() && resource.data.at > request.time - duration.value(90, 'm')
+        && resource.data.grant == get(/databases/$(database)/documents/nsAccess/$(uid)).data.grant;
+      allow create, update: if own(uid) && privateHost() && privateFresh(uid,request.resource.data)
+        && request.resource.data.keys().hasOnly(['session','link','grant','at']);
+      allow delete: if own(uid) || privateAdmin();
+    }
+    match /nsOffers/{uid} {
+      allow get, list: if activeStation();
+      allow create, update: if own(uid) && verified() && privateSignal(uid,request.resource.data);
+      allow delete: if own(uid) || privateAdmin();
+    }
+    match /nsAnswers/{uid} {
+      allow get: if own(uid) && privateMember();
+      allow create, update: if privateStation(request.resource.data.session) && privateSignal(uid,request.resource.data)
+        && request.resource.data.link == get(/databases/$(database)/documents/nsOffers/$(uid)).data.link;
+      allow delete: if own(uid) || privateAdmin();
+    }
+    // Der Host prüft die zum Datenkanal gehörende Einmalanforderung per REST.
+    // Die Prüfung bleibt an die ursprüngliche Freigabe und die laufende Sitzung gebunden.
+    match /nsProof/{uid} {
+      allow get: if privateStation(resource.data.session) && privateGranted(uid) && privateLive(resource.data.session)
+        && resource.data.grant == get(/databases/$(database)/documents/nsAccess/$(uid)).data.grant
+        && resource.data.at > request.time - duration.value(90, 'm');
+      allow create, update: if own(uid) && privateMember() && privateFresh(uid,request.resource.data)
+        && request.resource.data.keys().hasOnly(['session','link','grant','at','station','client'])
+        && request.resource.data.station is string && request.resource.data.station.matches('^[A-Za-z0-9+/]{87}=$')
+        && request.resource.data.client is string && request.resource.data.client.matches('^[A-Za-z0-9+/]{87}=$')
+        && privateLive(request.resource.data.session);
+      allow delete: if own(uid) || privateAdmin();
+    }
+
     // ---------- private Daten ----------
     // Vor- und Nachname: nur die Person selbst. Die E-Mail-Adresse steht schon im Konto (Authentication)
     // und wird hier nicht mehr gespeichert; ein alter Eintrag darf bleiben, bis er entfernt wird.

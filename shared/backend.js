@@ -952,6 +952,8 @@ function adminApi({ F, fs, R, rtdb }) {
       const del = async (refs) => { for (let i = 0; i < refs.length; i += 400) { const b = F.writeBatch(fs); refs.slice(i, i + 400).forEach((r) => b.delete(r)); await b.commit(); } };
       await this.setMod(uid, { ban: { perm: true, why: 'Konto wird gelöscht' }, blockedName: '' });
       step('gesperrt');
+        // Zusätzlich zur Sperre die private Freigabe und die Verbindungsdaten widerrufen.
+        await del(['nsAccess','nsOffers','nsAnswers','nsProof','nsHostProof'].map((k) => F.doc(fs,k,uid)));
       const pid = await this.pidOf(uid);
       if (pid) {
         await del((await F.getDocs(F.collection(fs, 'board', pid, 'ghosts'))).docs.map((d) => d.ref));
