@@ -1,6 +1,6 @@
 // Diese Datei läuft ausschliesslich im Tab des freigegebenen Admin-Kontos am Host-PC.
 import {code} from './einladung.js';
-import {current,valid,ref,online,observe,rtc,sendDoc,stamp,localSDP,wire} from './kanal.js';
+import {current,valid,ref,online,observe,rtc,sendDoc,stamp,localSDP,wire} from './kanal.js?v=22';
 
 const utf=new TextEncoder();
 async function sign(secret,data){
@@ -9,7 +9,7 @@ async function sign(secret,data){
   return Array.from(new Uint8Array(out),x=>x.toString(16).padStart(2,'0')).join('');
 }
 
-export async function couple(c,user,grant,password,wan,onDisconnect){
+export async function couple(c,user,grant,password,wan,onDisconnect,progress=()=>{}){
   if(!/^[A-Za-z0-9_-]{32}$/.test(password))throw Error('Den 32-stelligen Einmalcode der lokalen Auswertung eingeben.');
   const uid=user.uid,nonce=code(),peers=new Map(),offers=new Map(),dispose=[];
   const ws=new WebSocket('ws://127.0.0.1:8794/relay');
@@ -52,16 +52,21 @@ export async function couple(c,user,grant,password,wan,onDisconnect){
   const proof=()=>sendDoc(c,'nsHostProof',uid,{session,link:hostLink,grant});
   const peerInput=(lane,payload)=>send({op:'input',lane,payload});
 
-  function localClient(onMessage,onLost){
+  function localClient(onMessage,onLost,onProgress=()=>{}){
     const lane=code();
+    onProgress('Host verbunden','Dein lokaler Platz wird geöffnet …');
     function close(){
       if(!peers.delete(lane))return;
+      clearTimeout(limit);
       send({op:'close',lane});
     }
     if(closed){queueMicrotask(()=>onLost('Lokale Kopplung beendet.',false));return {send(){},close(){}}}
+    const limit=setTimeout(()=>{
+      close();onLost('Die lokale Auswertung konnte deinen Platz nicht bestätigen. Bitte versuche es erneut.',false,'Host verbunden');
+    },10500);
     peers.set(lane,{close,receive(m){
-      if(m.op==='drop'){close();onLost('Lokale Sitzung beendet.',false)}
-      if(m.op==='data')onMessage(JSON.parse(m.payload));
+      if(m.op==='drop'){close();onLost('Prüfe die Kopplung in der lokalen Auswertung.',false,'Lokaler Platz getrennt')}
+      if(m.op==='data'){clearTimeout(limit);onMessage(JSON.parse(m.payload))}
     }});
     send({op:'open',uid,lane});
     return {send:m=>peerInput(lane,JSON.stringify(m)),close};
@@ -157,6 +162,7 @@ export async function couple(c,user,grant,password,wan,onDisconnect){
       // Kein Firebase-ID-Token verlässt den Admin-Tab vor Prüfung des lokalen Einmalcodes.
       const mac=await sign(password,'portal.'+brief);
       password='';
+      progress('Code bestätigt · Spielwerk prüft deine Hostfreigabe …');
       await proof();
       const token=await user.getIdToken();
       phase='auth';
@@ -165,6 +171,7 @@ export async function couple(c,user,grant,password,wan,onDisconnect){
     }
     if(phase==='auth'&&m.op==='paired'&&m.session===session){
       phase='paired';
+      progress('Lokale Kopplung bestätigt · Station wird geöffnet …');
       await live();
       if(closed)return;
       active=true;clearTimeout(timeout);
@@ -181,9 +188,9 @@ export async function couple(c,user,grant,password,wan,onDisconnect){
     if(m.op==='pulse'){send({op:'pong'});return}
     if(phase==='paired'&&valid(m.lane))peers.get(m.lane)?.receive(m);
   }
-  ws.onopen=()=>send({op:'hello',nonce});
+  ws.onopen=()=>{progress('Host auf diesem PC gefunden · Einmalcode wird geprüft …');send({op:'hello',nonce})};
   ws.onmessage=e=>{try{receive(JSON.parse(e.data)).catch(()=>finish('Freigabe, Adminrolle oder lokale Kopplung ungültig.'))}catch{finish()}};
-  ws.onerror=()=>finish('Kein lokaler Host erreichbar. Prüfe den Start, den Code und den lokalen Netzwerkzugriff.');
+  ws.onerror=()=>finish('Der Browser erreicht den Host auf diesem PC nicht. Lass das schwarze Fenster offen, erlaube Spielwerk bei Nachfrage den lokalen Netzwerkzugriff und kopiere einen neuen Code.');
   ws.onclose=()=>finish(active?undefined:'Der Host hat die Kopplung abgelehnt. Zugang und Einmalcode prüfen.');
   window.addEventListener('pagehide',()=>{hiding=true;finish()},{once:true});
   return started;

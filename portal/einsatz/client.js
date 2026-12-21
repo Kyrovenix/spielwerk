@@ -29,12 +29,12 @@ export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=nu
     if(!layer){layer=document.createElement('aside');layer.id='ns-cover';layer.className='cover';document.body.append(layer)}
     layer.innerHTML=`<div>${logo(66)}<h2>${esc(message)}</h2><p>${esc(sub)}</p>${retry?action('retryLink','Erneut verbinden','loop'):''}${leave?action('portal','Zum Spielwerk','back','btn ghost'):''}</div>`
   }
-  function lost(message,automatic=true){
+  function lost(message,automatic=true,title='Host offline'){
     if(!x.online&&!opening)return;
     x.online=false;opening=false;clearInterval(heartbeat);
     sound.stop(true);sound.cut();sound.score.setPhase('connecting');clearTimeout(renew);
     if(modal.open)modal.close();
-    connection('Host offline',message||'Beim Wiederverbinden bleibt dein Platz reserviert.',true);
+    connection(title,message||'Beim Wiederverbinden bleibt dein Platz reserviert.',true);
     if(automatic&&!x.ended)renew=setTimeout(wire,Math.min(16000,900*1.7**retry++))
   }
   function wire(){
@@ -42,7 +42,7 @@ export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=nu
     const gen=++attempt;
     clearInterval(heartbeat);clearTimeout(renew);link?.close();link=null;
     opening=true;
-    connection('Verbindung wird aufgebaut',lab?'Lokaler Testbetrieb':'Spielwerk prüft den Zugang.');
+    connection('Verbindung wird aufgebaut',lab?'Lokaler Testbetrieb':'Die Station wird geöffnet …');
     const onMessage=m=>{
       if(gen!==attempt)return;
       lastPacket=performance.now();
@@ -56,9 +56,10 @@ export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=nu
         },5000)
       }else route(m)
     };
-    const onLost=(msg,auto=true)=>{if(gen===attempt)lost(msg,auto)};
+    const onLost=(msg,auto=true,title)=>{if(gen===attempt)lost(msg,auto,title)};
+    const onProgress=(title,detail)=>{if(gen===attempt&&opening&&!x.ended)connection(title,detail)};
     if(connect){
-      link=connect(onMessage,onLost);
+      link=connect(onMessage,onLost,onProgress);
     }else{
       const ws=new WebSocket('ws://'+location.host+'/session');
       ws.onopen=()=>ws.send(ticket);

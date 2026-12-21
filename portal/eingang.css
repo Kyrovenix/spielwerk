@@ -20,6 +20,18 @@ body:has(.entrance){margin:0;background:#0b0f24;color:#fafaff;color-scheme:dark}
 .entrance .crew-badge svg+svg{width:76px;transform:rotate(11deg);margin-left:-6px}
 .entrance .crew-badge+h1{font-family:SWFlight,system-ui,sans-serif;color:#ffdb55;letter-spacing:-.025em;margin-top:0;text-transform:uppercase;line-height:1.15;text-shadow:0 4px #130c27}
 .entrance [role=alert]{color:#ffb6a9}
+.entrance [hidden],.entrance [role=alert]:empty{display:none}
+.entrance [role=alert]:not(:empty){padding:12px 14px;background:#4f2336;border-radius:12px}
+.entrance:has(details[open]) article{padding-block:1rem}
+.entrance:has(details[open]) .crew-badge{display:none}
+.entrance:has(details[open]) h1{font-size:clamp(30px,6vw,44px);margin-top:16px}
+.entrance:has(details[open]) #status{margin:10px 0}
+.entrance details[open]{margin-top:14px}
+.entrance #link{width:100%;margin-bottom:6px}
+.entrance input[type=password]{min-width:0;cursor:text}
+.entrance input[disabled]{opacity:.6}
+.entrance article,.entrance details,.entrance form{min-width:0}
+.entrance :focus-visible{outline:3px solid #ffda56;outline-offset:4px}
 
 @font-face{font-family:SWFlight;src:url('einsatz/TitanOne-Regular.ttf') format('truetype');font-display:swap}
 .entrance:has(.crew-badge)::before,#sw-invited::before{
