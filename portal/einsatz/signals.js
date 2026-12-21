@@ -1,4 +1,4 @@
-import {faction} from './ui.js';
+import {faction} from './ui.js?v=24';
 
 // Einzige Datenquelle ist die Sicht dieses Platzes. Keine empfangenen Weltgeräusche,
 // keine Positionssuche hinter Wänden und keine Fahrziele im öffentlichen Kanal.

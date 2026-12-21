@@ -1,8 +1,9 @@
-import {$,$$,esc,action,tool,sheet,clock,who,icon,portrait,names,faction,toast,redName} from './ui.js';
-import {keyLabel} from './sound.js';
-import {topbar} from './lobby.js';
-import {sky} from './cosmos.js';
-import {character} from './crew.js';
+import {$,$$,esc,action,tool,sheet,clock,who,icon,portrait,names,faction,toast,redName} from './ui.js?v=24';
+import {keyLabel} from './sound.js?v=24';
+import {topbar} from './lobby.js?v=24';
+import {sky} from './cosmos.js?v=24';
+import {character} from './crew.js?v=24';
+import {blueprint} from './draw.js?v=24';
 
 function swap(el,html){if(el&&el._html!==html){el.innerHTML=html;el._html=html}}
 const person=(x,id)=>x.state.roster.find(row=>row.id===id);
@@ -30,6 +31,14 @@ export function speakState(x){
   $('#micState').textContent=active?'Zum Senden loslassen':!x.info.audio?'Sprachdienst offline':
     !speaker?'Mikrofon aus':speaker.kind==='stt'?'Sprache wird erkannt …':names(x.state.roster,speaker.id)+' spricht';
   $('#micState').classList.toggle('sabName',!!speaker&&!active&&speaker.kind!=='stt'&&redName(x.state.me,speaker.id));
+  const planMic=$('#ns-modal[open] #planMic');
+  if(planMic){
+    planMic.disabled=el.disabled;
+    planMic.classList.toggle('recording',active);
+    $('span',planMic).textContent=$('span',el).textContent;
+    $('#planSpeaking').textContent=$('#micState').textContent;
+    $('#planSpeaking').classList.toggle('sabName',$('#micState').classList.contains('sabName'));
+  }
   const note=x.lastNote;
   const canEdit=note&&x.state.speech.some(y=>y.turn===note.turn&&x.state.t-y.t<21.5);
   swap($('#transcriptCorrection'),canEdit?`<div class="spread"><small>${esc(note.text)}</small>${action('correct','Korrigieren','','btn compact ghost')}</div>`:'')
@@ -99,6 +108,32 @@ function namesPanel(x){
   swap($('#choice'),isVote?`<p class="hint">${hint}</p>${me.alive&&!s.ballot?action('skip','Enthalten','minus','btn ghost full'):''}`:
     me.role==='mediator'&&me.charges&&me.alive&&s.phase==='talk'?action('extend','20 Sekunden ergänzen','clock','btn ghost full'):'')
 }
+export function meetingPlan(x){
+  const s=x.state,m=s?.meeting;
+  if(!m||!['talk','vote','result'].includes(x.mode))return;
+  const mine=person(x,s.me.id);
+  const canTalk=x.mode==='talk'&&s.me.alive&&x.lobby.settings.voice;
+  const roomFound=m.body&&x.map.rooms.some(r=>r[0]===m.zone);
+  const d=sheet('Deckplan · '+x.map.name,`<div class="planHead">
+    <div><span class="locationKey">DU</span> Beim Ruf <b>${esc(s.me.zone)}</b></div>
+    ${m.body?`<div>${roomFound?'<i class="foundKey"></i>':''} Fundort <b>${esc(m.zone)}</b></div>`:''}
+    <span class="planCountdown">${icon('clock',17)}<b id="planRemaining">${clock(Math.ceil(s.left))}</b></span>
+  </div><canvas id="plan" aria-label="Dein Standort beim Ruf · ${esc(s.me.zone)}${m.body?', Fundort · '+esc(m.zone):''}"></canvas>
+  <div class="planFoot">${canTalk?`<button class="btn ghost ptt" id="planMic" data-do="ptt" aria-label="Zum Sprechen gedrückt halten">${icon('mic',17)}<span>Sprechen</span><kbd>${esc(keyLabel(x.prefs.ptt))}</kbd></button>
+    <small id="planSpeaking"></small>`:''}
+    <button class="btn ghost" data-do="close">${icon('back',18)} Zurück <kbd>M</kbd></button>
+  </div>`,'','wide deckplan meetingPlan');
+  const el=$('#plan',d);
+  $('.planFoot [data-do=close]',d).onclick=()=>d.close();
+  // Nur die eigene Position aus der Sitzansicht. Die Fundstelle ist ein öffentlich
+  // genannter Raum, keine vom Server nachgereichte genaue Körperposition.
+  const options={people:[{pos:s.me.pos,color:mine.color,active:true}],found:m.body?m.zone:null};
+  const paint=()=>{if(d.open&&el.isConnected)blueprint(el,x.map,options)};
+  const observer=new ResizeObserver(paint);
+  observer.observe(el);
+  d.addEventListener('close',()=>observer.disconnect(),{once:true});
+  paint();speakState(x)
+}
 export function meeting(x,init,previous){
   const s=x.state,m=s.meeting;
   if(!m)return;
@@ -111,8 +146,9 @@ export function meeting(x,init,previous){
        <div class="spread callTitle"><div><div class="over">Runde ${String(m.number).padStart(2,'0')} / ${esc(m.zone)}</div><h1>${title}</h1></div>
         <div class="callTime">${icon('clock',22)}<b id="remaining"></b></div></div>
        <div class="announcement"><span>${icon('radio',20)}</span><div>
-        <b>${visibleName(s,m.caller)}</b> ${m.body?`meldet die Hülle von <b>${visibleName(s,m.body)}</b> bei ${esc(m.zone)}.`:'hat die Gruppe zusammengerufen.'}
+        <b>${visibleName(s,m.caller)}</b> ${m.body?`hat <b>${visibleName(s,m.body)}</b> gefunden. Fundort · ${esc(m.zone)}`:'hat die Gruppe zusammengerufen.'}
         ${m.missing.filter(x=>x!==m.body).map(id=>`<span> Auch ${visibleName(s,id)} fehlt.</span>`).join('')}</div>
+        <button type="button" data-do="map" class="planAccess" aria-label="Deckplan mit deinem Standort öffnen (M)">${icon('map',19)}<span>Deckplan</span><kbd>M</kbd></button>
        </div>
        <div class="talkGrid">
         <section class="discussion"><header class="spread"><h2>${result?'Auswertung':'Gruppenfunk'}</h2><span class="chip" id="speaking"></span></header>
@@ -132,6 +168,8 @@ export function meeting(x,init,previous){
     }
   }
   $('#remaining').textContent=clock(Math.ceil(s.left));$('#remaining').classList.toggle('bad',s.left<8);
+  const countdown=$('#ns-modal[open] #planRemaining');
+  if(countdown){countdown.textContent=$('#remaining').textContent;countdown.classList.toggle('bad',s.left<8)}
   $('#voted').textContent=(isVote?s.voted.length+' / ':'')+s.roster.filter(p=>!p.out).length+(isVote?' Stimmen':' aktiv');
   const mic=s.speaker;
   swap($('#speaking'),mic?`<span class="led"></span>${visibleName(s,mic.id)} · ${mic.kind==='stt'?'Erkennung':'spricht'}`:isVote?'Wahl läuft':result?'Ausgezählt':`<span class="led"></span>Verbunden`);

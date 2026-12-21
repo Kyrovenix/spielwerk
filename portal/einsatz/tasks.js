@@ -1,4 +1,4 @@
-import {$,$$,esc,action,tool,icon,sheet,toast} from './ui.js';
+import {$,$$,esc,action,tool,icon,sheet,toast} from './ui.js?v=24';
 
 const codes={power:'Spannung',sensor:'Ringe',data:'Pakete',cooling:'Durchfluss',sample:'Spektrum',cargo:'Kennungen',diag:'Relais'};
 export function challenge(x,q){

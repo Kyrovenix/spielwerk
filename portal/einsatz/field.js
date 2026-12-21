@@ -1,8 +1,8 @@
-import {$,$$,action,tool,esc,icon,clock,dist,faction,portrait,names,who,sheet,toast} from './ui.js';
-import {World,blueprint} from './draw.js';
-import {challenge} from './tasks.js';
-import {badge} from './crew.js';
-import {ventButton,ventPanel} from './vents.js';
+import {$,$$,action,tool,esc,icon,clock,dist,faction,portrait,names,who,sheet,toast} from './ui.js?v=24';
+import {World,blueprint} from './draw.js?v=24';
+import {challenge} from './tasks.js?v=24';
+import {badge} from './crew.js?v=24';
+import {ventButton,ventPanel} from './vents.js?v=24';
 
 const actionLabels={hit:['Trennen','bolt','Q'],report:['Melden','flag','R'],use:['Bedienen','terminal','E'],skill:['Fähigkeit','shield','F'],alarm:['Stören','wave','X'],call:['Besprechung','radio','C']};
 const skills={tech:'Fernzugriff',guard:'Schützen',mask:'Tarnen',mediator:'Fernruf',analyst:'Analysieren',breaker:'Funkstille'};
@@ -41,7 +41,9 @@ function controls(x){
 }
 function mapOptions(x){
   const s=x.state;
-  return {people:s.people.map(p=>({pos:p.pos,color:s.roster.find(r=>r.id===p.id).color,active:p.id===s.me.id})),
+  const others=s.people.filter(p=>p.id!==s.me.id).map(p=>({pos:p.pos,color:s.roster.find(r=>r.id===p.id).color}));
+  const own={pos:s.me.pos,color:s.roster.find(r=>r.id===s.me.id).color,active:true};
+  return {people:[...others,own],
           tasks:s.me.tasks,alarm:s.alarm?.key,focus:x.world?.aim,geom:x.world?.g,vents:faction(s.me.role)};
 }
 function taskRows(x){
@@ -140,7 +142,7 @@ function paintPlan(x,el){
   const note=$('#planNote');
   if(note){
     const k=s.alarm?.key;
-    const text=k?'Störung · '+x.map.zones[k]:s.me.zone;
+    const text='Du · '+s.me.zone+(k?' · Störung · '+x.map.zones[k]:'');
     if(note.textContent!==text)note.textContent=text;
     note.classList.toggle('urgent',!!k)
   }
@@ -151,7 +153,7 @@ export function showMap(x){
     <button type="button" data-layer="full">Deck</button><button type="button" data-layer="simple">Schema</button></div>
     <b id="planNote" class="hint"></b></div>
     <canvas id="plan" aria-label="Karte mit Aufträgen und deiner Position"></canvas>
-    <p class="hint">Der weisse Ring zeigt deinen Standort. Wähle ein freies Feld oder einen Auftrag als Laufziel.${faction(x.state.me.role)?' A und B sind getrennte Schachtnetze. Klicke eine Luke an und steige dort mit V ein.':''}</p>
+    <p class="hint">«DU» markiert deinen Standort. Wähle ein freies Feld oder einen Auftrag als Laufziel.${faction(x.state.me.role)?' A und B sind getrennte Schachtnetze. Klicke eine Luke an und steige dort mit V ein.':''}</p>
     <div class="planlist">${taskRows(x)}<button class="mission" data-do="go-hub">${icon('radio')}Funkterminal</button></div>`,'','wide deckplan');
   const el=$('#plan',d),options=$$('[data-layer]',d);
   function style(simple){

@@ -1,8 +1,8 @@
-import {$,$$,esc,action,tool,logo,icon,portrait,palette,sheet,toast,faction,confirmAction,clock} from './ui.js';
-import {preferences,keyLabel} from './sound.js';
-import {blueprint} from './draw.js';
-import {character,trims} from './crew.js';
-import {sky,wordmark,hangar} from './cosmos.js';
+import {$,$$,esc,action,tool,logo,icon,portrait,palette,sheet,toast,faction,confirmAction,clock} from './ui.js?v=24';
+import {preferences,keyLabel} from './sound.js?v=24';
+import {blueprint} from './draw.js?v=24';
+import {character,trims} from './crew.js?v=24';
+import {sky,wordmark,hangar} from './cosmos.js?v=24';
 
 const compact=(k,title,i)=>action(k,title,i,'btn ghost compact');
 const configSummary=s=>`${s.humans} ${s.humans===1?'Person':'Personen'} · ${s.bots} KI · ${s.traitors} ${s.traitors===1?'Saboteur':'Saboteure'}`;
@@ -15,7 +15,7 @@ export function topbar(title,buttons=''){
   return `<div class="topbar"><div class="hgroup">${logo(39)}<b class="brand">SPIELWERK</b>${title?`<i></i><span class="brand small">${esc(title)}</span>`:''}</div><div class="tools">${buttons}${tool('audio','Ton und Steuerung','settings')}</div></div>`
 }
 export function statusBar(x){
-  const state=!x.online?'Verbindung getrennt':x.info.loading?'Lokale KI lädt …':x.info.ai?(x.info.audio?'KI & Sprache bereit':'KI bereit · Sprache offline'):'KI im Regelbetrieb';
+  const state=!x.online?'Verbindung getrennt':x.info.loading?'Lokale KI lädt …':x.info.ai?(x.info.audio?'KI & Sprache bereit':'KI bereit · Sprache offline'):x.info.expectsModel?'Sprachmodell offline · nur Ersatzsätze':'KI im Regelbetrieb';
   return `<span class="chip" data-status><i class="led ${!x.online?'err':x.info.ai?'':'wait'}"></i>${state}</span>`
 }
 export function menu(x){
@@ -192,10 +192,11 @@ export function guide(x){
     <p>Als Saboteur täuschst du Arbeit vor, störst die Systeme und trennst andere von der Station. Ihr gewinnt, sobald mindestens so viele Saboteure wie Crewmitglieder aktiv sind, die Kühlung ausfällt oder die Einsatzzeit abläuft.</p>
     <p>Das Sabotageteam erkennt sich an roten Namen. Unter dem Deck verbinden jeweils drei Luken ein Schachtnetz. V zum Einsteigen und Aussteigen, 1 oder 2 zum Wechseln. Nach zehn Sekunden steigst du automatisch aus. Sichtbare Ein- und Ausstiege können dich verraten. Erst nach 16 Sekunden ist die nächste Fahrt möglich.</p>
     <div class="over">02 / Einsatz</div><h3>Beobachte, wer deinen Weg kreuzt.</h3>
-    <p>Mit WASD, Pfeiltasten oder einem Klick bewegst du dich. Ein Klick auf eine Aufgabe setzt den Kurs zur passenden Konsole. Mit E öffnest du sie. Der orange Pfeil zeigt zum Ziel. Mit M öffnest du den Deckplan.</p>
+    <p>Mit WASD, Pfeiltasten oder einem Klick bewegst du dich. Ein Klick auf eine Aufgabe setzt den Kurs zur passenden Konsole. Mit E öffnest du sie. Der orange Pfeil zeigt zum Ziel. Mit M öffnest du den Deckplan. Die Markierung «DU» zeigt deinen Standort.</p>
     <p>Störungen schränken die Sicht ein. Behebe sie an der rot markierten Konsole. Die Kühlung hat eine kritische Frist. Der Name mit (KI) zeigt einen computergesteuerten Sitz.</p>
     <div class="over">03 / Besprechung</div><h3>Was hast du selbst gesehen?</h3>
-    <p>Mit R meldest du eine Hülle in deiner Nähe. Am zentralen Funkterminal kannst du einmal eine Besprechung einberufen. Sprich mit gedrückter Taste <kbd>${esc(keyLabel(preferences.ptt))}</kbd> oder nutze den Textchat. Nenne eine Person direkt, damit sie antworten kann.</p>
+    <p>Mit R meldest du eine Hülle in deiner Nähe. Am zentralen Funkterminal kannst du einmal eine Besprechung einberufen. Sprich mit gedrückter Taste <kbd>${esc(keyLabel(preferences.ptt))}</kbd> oder nutze den Textchat. Ein Name am Anfang deiner Frage spricht die Person direkt an.</p>
+    <p>Öffne mit M auch im Gespräch oder bei der Wahl den Deckplan. Er zeigt, wo du beim Ruf standest. Bei einem Fund ist der gemeldete Raum gelb umrandet. Während des Gesprächs kannst du mit offener Karte weitersprechen.</p>
     <p>Die meisten Stimmen entscheiden. Gleichstand oder eine Mehrheit für Enthaltung lassen alle im Spiel. Fehlende Stimmen zählen als Enthaltung. Während der Wahl bleiben die Stimmen verdeckt.</p>
     <details><summary>Alle Rollen und Fähigkeiten</summary>${Object.values(x.info.roles).map(([label,goal,ability,strategy])=>`<h3>${esc(label)}</h3><p>${esc(goal)} ${esc(ability)} ${esc(strategy)}</p>`).join('')}</details>
     <details><summary>Protokoll und Datenschutz</summary><p>Die Spiellogik und KI laufen auf dem Host. Dort werden Rollen, Bewegungen, Ereignisse und technische Messungen für ${x.info.retention} Tage gespeichert. Protokolle der Gespräche und längerfristige Erfahrungen sind optional. Die Markierungsfunktion speichert deine ausdrückliche Notiz. Mikrofonaufnahmen werden nicht gespeichert.</p></details>

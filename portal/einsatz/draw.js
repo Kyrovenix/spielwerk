@@ -1,7 +1,7 @@
-import {clamp,dist,labelColor} from './ui.js';
-import {botCanvas} from './crew.js';
-import {drawVents,markVents} from './vents.js';
-import {paintDeck,snowLayer,machineryLights,routeColors,U as UNIT,TAU,rect,poly,line,circle,type,edge} from './interior.js';
+import {clamp,dist,labelColor} from './ui.js?v=24';
+import {botCanvas} from './crew.js?v=24';
+import {drawVents,markVents} from './vents.js?v=24';
+import {paintDeck,snowLayer,machineryLights,routeColors,U as UNIT,TAU,rect,poly,line,circle,type,edge} from './interior.js?v=24';
 const themes={
   orbit:['#263c44','#101e26','#73d9d1','#c99358','#070e17'],
   freight:['#4a4036','#231e1c','#e3a960','#ef7852','#100e13'],
@@ -179,6 +179,27 @@ function shadow(c,g,me,x,y,width,height){
   rect(c,x,y,width,height,gradient)
 }
 
+// Standort zuerst gegen die Beschriftungen versetzen, dann über alle Figuren zeichnen.
+function locator(c,x,y,color,w,h,avoid,mini){
+  const ink='#11152d',mint='#85ffdc';
+  if(!mini){
+    const choices=[[0,-27],[0,27],[32,0],[-32,0],[25,-24],[-25,-24],[25,24],[-25,24]];
+    const ranked=choices.map(([dx,dy],index)=>{
+      const a=clamp(x+dx,18,w-18),b=clamp(y+dy,12,h-12);
+      const near=avoid.reduce((n,[u,v,rx,ry])=>n+Number(Math.abs(u-a)<rx+18&&Math.abs(v-b)<ry+12),0);
+      const cost=(Math.abs(x-a)<24&&Math.abs(y-b)<19?100:0)+near*10+index;
+      return {a,b,cost}
+    });
+    const {a,b}=ranked.sort((p,q)=>p.cost-q.cost)[0];
+    line(c,a,b,x,y,ink,5);line(c,a,b,x,y,mint,2.5);
+    rect(c,a-15,b-9,30,18,mint,ink,7,2);
+    type(c,'DU',a,b+.5,ink,11)
+  }
+  const r=mini?5.7:8.5;
+  circle(c,x,y,r,ink,ink,3);
+  circle(c,x,y,r-1.3,color,'#fff',mini?2:2.6);
+}
+
 export function blueprint(el,map,opts={}){
   if(!el||!map)return;
   const w=el.clientWidth||300,h=el.clientHeight||160;
@@ -212,7 +233,17 @@ export function blueprint(el,map,opts={}){
   c.restore();
   let tasks=opts.tasks||[];
   if(opts.vents)markVents(c,map,proj,opts.mini);
-  const labels=[];
+  const labels=[],avoid=[];
+  const self=opts.people?.find(p=>p.active);
+  const own=self?proj(...self.pos):null;
+  if(opts.found){
+    const room=map.rooms.find(r=>r[0]===opts.found);
+    if(room){
+      const [,x,y,a,b]=room,[u,v]=proj(x,y);
+      rect(c,u,v,a*s,b*s,'#ffb75222','#241432',Math.min(10,s),5);
+      rect(c,u,v,a*s,b*s,null,'#ffd558',Math.min(10,s),2.6)
+    }
+  }
   for(const [key,pos] of Object.entries(map.pads)){
     const [x,y]=proj(...pos),active=tasks.includes(key),fault=key===opts.alarm;
     if(fault||active){
@@ -224,17 +255,22 @@ export function blueprint(el,map,opts={}){
       circle(c,x,y,Math.max(1,s*.34),primary+'9e')
     }
   }
-  if(!opts.mini&&s>=3.4){
+  if(!opts.mini&&(s>=3.4||own||opts.numbers)){
     const badges=opts.vents?Object.values(map.vents||{}).map(v=>proj(...v.pos)):[];
-    const slots=badges.concat(labels.map(([x,y])=>[x,y]),[proj(...map.spawn)]);
+    const slots=badges.concat(labels.map(([x,y])=>[x,y]),opts.numbers?[proj(...map.spawn)]:[]);
+    if(own)slots.push(own);
+    for(const [x,y] of slots)avoid.push([x,y,9,9]);
     for(const [name,x,y,a,b] of map.rooms){
-      const [X,topLabel]=proj(x+a*.5,y+(opts.numbers?(s>5?1.5:1.05):b*.5));
+      const [cx,topLabel]=proj(x+a*.5,y+(opts.numbers?(s>5?1.5:1.05):b*.5));
       const fs=clamp(s*1.46,9,17);
       c.save();c.font=`900 ${fs}px Nunito,sans-serif`;
-      const ww=Math.min(c.measureText(name).width+8,a*s+3);
-      const Y=opts.vents?([topLabel,y*s+top+fs*.22,y*s+top+b*s-fs*.9,y*s+top+b*s*.5,y*s+top-fs*.4]
-          .find(py=>py>=fs*.72&&py<=h-fs*.72&&slots.every(([px,cy])=>Math.abs(px-X)>ww*.5+12||Math.abs(cy-py)>fs*.71+9))??topLabel):topLabel;
+      const ww=Math.min(c.measureText(name).width+8,Math.max(45,a*s+3),w-4);
+      const X=clamp(cx,ww/2+1,w-ww/2-1);
+      const candidates=[topLabel,y*s+top+fs*.22,y*s+top+b*s-fs*.9,y*s+top+b*s*.5,y*s+top-fs*.4,y*s+top+b*s+fs*.45];
+      const Y=opts.vents||own?(candidates
+          .find(py=>py>=fs*.72&&py<=h-fs*.72&&avoid.every(([px,cy,rx,ry])=>Math.abs(px-X)>ww*.5+rx+2||Math.abs(cy-py)>fs*.71+ry+1))??topLabel):topLabel;
       rect(c,X-ww/2,Y-fs*.71,ww,fs*1.42,'#12142de0',null,4);
+      avoid.push([X,Y,ww/2,fs*.71]);
       c.fillStyle='#fff';c.textAlign='center';c.textBaseline='middle';
       c.fillText(name,X,Y,ww-6);c.restore()
     }
@@ -254,10 +290,12 @@ export function blueprint(el,map,opts={}){
     circle(c,x,y,r,fault?'#ff6657':'#ffcf50','#21190e',1.8);type(c,String(n),x,y,'#132029',r+3.5)
   }
   for(const p of opts.people||[]){
+    if(p.active)continue;
     const [x,y]=proj(...p.pos);
-    circle(c,x,y,p.active?6:4,p.color,'#051114',1.4);
-    if(p.active)circle(c,x,y,9,null,'#ffffffb0',1.2)
+    circle(c,x,y,4,p.color,'#051114',1.4);
+    avoid.push([x,y,5,5])
   }
+  if(own)locator(c,...own,self.color,w,h,avoid,opts.mini);
   return (x,y)=>[(x-l)/s,(y-top)/s]
 }
 

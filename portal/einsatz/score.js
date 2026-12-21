@@ -1,4 +1,4 @@
-import {banks} from './score-index.js';
+import {banks} from './score-index.js?v=24';
 
 const locations=new Map();
 for(const [id,bank] of Object.entries(banks)){
@@ -14,11 +14,13 @@ const now=()=>performance.now();
 
 // Alle Stimmen und Geräusche passieren dieselbe letzte Schutzstufe.
 // Die vier Benutzerregler bleiben unabhängig von Momentabsenkung und Stummschaltung.
+// Reserve für Spitzen zwischen den Abtastwerten und überlappende Stimmen.
+export const HEADROOM=.765;
 export function mixer(ctx,levels){
   const gain=(to,value=1)=>{
     const node=ctx.createGain();node.gain.value=value;node.connect(to);return node
   };
-  const out=gain(ctx.destination,.93),safe=ctx.createDynamicsCompressor();
+  const out=gain(ctx.destination,HEADROOM),safe=ctx.createDynamicsCompressor();
   safe.threshold.value=-5.5;
   safe.knee.value=5;safe.ratio.value=14;safe.attack.value=.002;safe.release.value=.135;
   safe.connect(out);
@@ -31,7 +33,10 @@ export function mixer(ctx,levels){
 export function move(param,value,t,seconds=.033){
   if(typeof param.cancelAndHoldAtTime==='function')param.cancelAndHoldAtTime(t);
   else {const v=param.value;param.cancelScheduledValues(t);param.setValueAtTime(v,t)}
-  param.setTargetAtTime(value,t,seconds)
+  // Ein Bus ohne aktive Quellen kann zwischen zwei Renderblöcken schlafen.
+  // Auch nach einer längeren Pause muss der nächste Klang den Zielpegel haben.
+  param.setTargetAtTime(value,t,seconds);
+  param.setValueAtTime(value,t+seconds*5)
 }
 
 export class Score{

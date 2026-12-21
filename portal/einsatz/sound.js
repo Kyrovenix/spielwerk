@@ -1,5 +1,5 @@
-import {clamp,toast} from './ui.js';
-import {Score,mixer,move} from './score.js';
+import {clamp,toast} from './ui.js?v=24';
+import {Score,mixer,move,HEADROOM} from './score.js?v=24';
 const defaults={music:20,sfx:46,people:86,bots:78,captions:true,ptt:'ShiftRight',zoom:100};
 function load(){
   let stored={};
@@ -43,7 +43,7 @@ export class Sound{
         this.mix=mixer(this.ctx,this.prefs);
         this.outputs=this.mix.outputs;
         for(const id of ['sfx','music'])if(!this.prefs[id])this.score.level(id,true);
-        this.mix.out.gain.value=this.score.mute?0:.93;
+        this.mix.out.gain.value=this.score.mute?0:HEADROOM;
         this.score.attach(this.ctx,this.outputs)
       }catch{this.ctx?.close().catch(()=>{});this.ctx=null;return}
     }
@@ -53,7 +53,7 @@ export class Sound{
     if(value)this.cut();
     this.score.quiet('mute',value);
     if(!value)this.wake();
-    if(this.mix)move(this.mix.out.gain,value?0:.93,this.ctx.currentTime,.009)
+    if(this.mix)move(this.mix.out.gain,value?0:HEADROOM,this.ctx.currentTime,.009)
   }
   set(k,v){
     this.prefs[k]=v;
@@ -128,7 +128,7 @@ export class Sound{
       m.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
       if(m!==this.mic||m.released){stops(m.stream);return}
       m.ctx=new AudioContext({sampleRate:16000});
-      await m.ctx.audioWorklet.addModule(this.path+'capture.js');
+      await m.ctx.audioWorklet.addModule(this.path+'capture.js?v=24');
       if(m!==this.mic||m.released){stops(m.stream);await m.ctx.close().catch(()=>{});return}
       m.source=m.ctx.createMediaStreamSource(m.stream);
       m.node=new AudioWorkletNode(m.ctx,'ns-push',{numberOfOutputs:1,outputChannelCount:[1]});

@@ -1,11 +1,11 @@
-import {$,$$,action,esc,icon,logo,frame,toast,confirmAction,sheet} from './ui.js';
-import {menu,lobby,rules,promptLobby,guide,audioSettings,statusBar,dressing} from './lobby.js';
-import {Sound,preferences} from './sound.js';
-import {blueprint} from './draw.js';
-import {field,showMap,interact,mark,roleInfo} from './field.js';
-import {meeting,ending,speakState,correction} from './meeting.js';
-import {reveal} from './reveal.js';
-import {stateSound,uiSound} from './signals.js';
+import {$,$$,action,esc,icon,logo,frame,toast,confirmAction,sheet} from './ui.js?v=24';
+import {menu,lobby,rules,promptLobby,guide,audioSettings,statusBar,dressing} from './lobby.js?v=24';
+import {Sound,preferences} from './sound.js?v=24';
+import {blueprint} from './draw.js?v=24';
+import {field,showMap,interact,mark,roleInfo} from './field.js?v=24';
+import {meeting,ending,speakState,correction,meetingPlan} from './meeting.js?v=24';
+import {reveal} from './reveal.js?v=24';
+import {stateSound,uiSound} from './signals.js?v=24';
 
 export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=null}){
   frame(assets);
@@ -149,7 +149,16 @@ export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=nu
         if(consent&&!consent.checked){toast('Bitte bestätige zuerst die aktivierten Speicheroptionen.',true);consent.focus();break}
         x.send({type:'ready',ready:!x.lobby.ready,consent:!!consent?.checked});break
       }
-      case 'start':x.send({type:'start'});break;
+      case 'start':{
+        if(x.lobby?.settings.bots&&x.info.expectsModel&&!x.info.ai){
+          if(x.info.loading){toast('Das Sprachmodell lädt noch. Bitte kurz warten.');break}
+          confirmAction('Ohne Sprachmodell starten?',
+            'Die Bots verwenden nur Ersatzsätze. Für freie Gespräche öffne am Host-PC die Auswertung und wähle «KI erneut laden».',
+            'Nur mit Ersatzsätzen starten',()=>x.send({type:'start',allowRules:true}));
+          break
+        }
+        x.send({type:'start'});break
+      }
       case 'again':x.send({type:'again'});break;
       case 'leave':
         if(x.state&&x.mode!=='end')confirmAction('Partie verlassen?','Eine KI übernimmt deinen Platz für den Rest der Runde.','Verlassen',()=>x.send({type:'leave'}));
@@ -162,7 +171,7 @@ export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=nu
       }
       case 'mark':mark(x);break;
       case 'role':roleInfo(x);break;
-      case 'map':showMap(x);break;
+      case 'map':if(x.mode==='field')showMap(x);else meetingPlan(x);break;
       case 'correct':correction(x);break;
       case 'skip':x.send({type:'vote',target:'skip'});break;
       case 'extend':x.send({type:'skill'});break;
@@ -185,7 +194,7 @@ export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=nu
   document.addEventListener('change',e=>{
     if(e.target.matches('input[type=checkbox],select'))sound.fx('toggle')
   });
-  const maySpeak=()=>x.mode==='talk'&&x.online&&x.info.audio&&x.state.me.alive&&x.lobby.settings.voice&&!modal.open&&
+  const maySpeak=()=>x.mode==='talk'&&x.online&&x.info.audio&&x.state.me.alive&&x.lobby.settings.voice&&(!modal.open||modal.classList.contains('meetingPlan'))&&
     (!x.state.speaker||!['human','stt'].includes(x.state.speaker.kind));
   function movement(){
     if(x.state?.me?.duct)return;
@@ -199,7 +208,11 @@ export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=nu
     if(x.binding||e.isComposing)return;
     if(!x.muted)sound.wake();
     if(modal.open){
-      if(e.code==='KeyM'&&modal.classList.contains('deckplan')){sound.fx('close');modal.close()}
+      if(e.repeat)return;
+      if(e.code===preferences.ptt&&modal.classList.contains('meetingPlan')&&(!e.ctrlKey||e.code.startsWith('Control'))&&!e.altKey&&!e.metaKey&&maySpeak()){
+        e.preventDefault();x.keys.add(e.code);sound.start(true);return
+      }
+      if(e.code==='KeyM'&&modal.classList.contains('deckplan')&&!e.ctrlKey&&!e.altKey&&!e.metaKey){e.preventDefault();sound.fx('close');modal.close()}
       else if(e.code==='Escape')sound.fx('close');
       return
     }
@@ -223,7 +236,8 @@ export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=nu
       }
       const action={KeyM:'map',KeyE:'use',KeyR:'report',KeyF:'skill',KeyQ:'hit',KeyX:'alarm',KeyC:'call',KeyV:'vent',Escape:'pause'}[e.code];
       if(action){e.preventDefault();if(action==='map')sound.fx('map');if(['pause','alarm'].includes(action))sound.fx('open');act(action)}
-    }else if(x.mode==='talk'&&e.code==='Enter'&&e.target.tagName!=='BUTTON'){e.preventDefault();act('focusChat')}
+    }else if(['talk','vote','result'].includes(x.mode)&&e.code==='KeyM'){e.preventDefault();sound.fx('map');act('map')}
+    else if(x.mode==='talk'&&e.code==='Enter'&&e.target.tagName!=='BUTTON'){e.preventDefault();act('focusChat')}
     if(e.code==='F8'&&x.state&&x.mode!=='reveal'){e.preventDefault();act('mark')}
   });
   addEventListener('keyup',e=>{
