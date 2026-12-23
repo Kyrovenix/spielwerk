@@ -1,4 +1,4 @@
-import {faction} from './ui.js?v=24';
+import {faction} from './ui.js?v=25';
 
 // Einzige Datenquelle ist die Sicht dieses Platzes. Keine empfangenen Weltgeräusche,
 // keine Positionssuche hinter Wänden und keine Fahrziele im öffentlichen Kanal.
@@ -72,6 +72,7 @@ export function stateSound(x,s,prev,change){
 const silent=new Set(['volume','ptt','mic','vent','report','call','use','hit','skill','extend','skip','submit','start']);
 const opens=new Set(['create','join','rules','audio','guide','mark','role','pause','look','correct','alarm']);
 export function uiSound(a,el,key){
+  if(el.closest('.instrumentStage'))return;
   if(el.hasAttribute('data-value')||el.hasAttribute('data-vote')||el.hasAttribute('data-fault')||
       silent.has(key)||key?.startsWith('hop-'))return;
   if(el.hasAttribute('data-color'))return a.fx('swatch');

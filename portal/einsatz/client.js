@@ -1,11 +1,12 @@
-import {$,$$,action,esc,icon,logo,frame,toast,confirmAction,sheet} from './ui.js?v=24';
-import {menu,lobby,rules,promptLobby,guide,audioSettings,statusBar,dressing} from './lobby.js?v=24';
-import {Sound,preferences} from './sound.js?v=24';
-import {blueprint} from './draw.js?v=24';
-import {field,showMap,interact,mark,roleInfo} from './field.js?v=24';
-import {meeting,ending,speakState,correction,meetingPlan} from './meeting.js?v=24';
-import {reveal} from './reveal.js?v=24';
-import {stateSound,uiSound} from './signals.js?v=24';
+import {$,$$,action,esc,icon,logo,frame,toast,confirmAction,sheet} from './ui.js?v=25';
+import {menu,lobby,rules,promptLobby,guide,audioSettings,statusBar,dressing} from './lobby.js?v=25';
+import {Sound,preferences} from './sound.js?v=25';
+import {blueprint} from './draw.js?v=25';
+import {field,showMap,interact,mark,roleInfo} from './field.js?v=25';
+import {meeting,ending,speakState,correction,meetingPlan} from './meeting.js?v=25';
+import {reveal} from './reveal.js?v=25';
+import {stateSound,uiSound} from './signals.js?v=25';
+import {training,practice} from './instruments.js?v=25';
 
 export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=null}){
   frame(assets);
@@ -19,6 +20,8 @@ export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=nu
   const sound=x.sound=new Sound(x.send,assets,()=>speakState(x));
   const modal=$('#ns-modal');
   function clean(){
+    x.chatWatch?.disconnect();x.chatWatch=null;
+    x.instrument?.dispose();x.training=null;
     x.world?.dispose();x.world=null;
     x.keys.clear();x.axis=[0,0];x.lastChat='';x.currentRole=null;x.lastNote=null;
     sound.stop(true);sound.cut();x.nonce=null;
@@ -75,7 +78,10 @@ export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=nu
     }
     if(m.type==='error'||m.type==='info'){
       if(m.type==='error'&&sound.mic&&!sound.mic.key)sound.stop(true);
-      if(m.type==='error')sound.fx('error');
+      if(m.type==='error'){
+        if(x.lastNote?.sentUntil){x.lastNote.sentUntil=0;speakState(x)}
+        sound.fx('error')
+      }
       toast(m.message,m.type==='error');return
     }
     if(m.type==='pong'){
@@ -89,6 +95,7 @@ export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=nu
       if(x.invite&&m.type==='menu'){promptLobby(x,false);x.invite=''}
       return
     }
+    if(m.type==='practice'){practice(x,m);return}
     if(m.type==='lobby'){
       const prev=x.lobby;
       x.lobby=m;x.owner=m.owner;x.map=x.info.maps.find(map=>map.id===m.settings.map);
@@ -137,6 +144,7 @@ export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=nu
       case 'rules':rules(x);break;
       case 'look':dressing(x);break;
       case 'guide':guide(x);break;
+      case 'training':training(x);break;
       case 'copy':navigator.clipboard?.writeText(x.lobby.code).then(()=>toast('Lobbycode kopiert.')).catch(()=>toast('Code '+x.lobby.code));break;
       case 'audio':audioSettings(x);break;
       case 'volume':{

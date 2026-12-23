@@ -1,4 +1,4 @@
-import {banks} from './score-index.js?v=24';
+import {banks} from './score-index.js?v=25';
 
 const locations=new Map();
 for(const [id,bank] of Object.entries(banks)){

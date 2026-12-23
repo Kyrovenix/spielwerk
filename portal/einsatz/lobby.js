@@ -1,8 +1,8 @@
-import {$,$$,esc,action,tool,logo,icon,portrait,palette,sheet,toast,faction,confirmAction,clock} from './ui.js?v=24';
-import {preferences,keyLabel} from './sound.js?v=24';
-import {blueprint} from './draw.js?v=24';
-import {character,trims} from './crew.js?v=24';
-import {sky,wordmark,hangar} from './cosmos.js?v=24';
+import {$,$$,esc,action,tool,logo,icon,portrait,palette,sheet,toast,faction,confirmAction,clock} from './ui.js?v=25';
+import {preferences,keyLabel} from './sound.js?v=25';
+import {blueprint} from './draw.js?v=25';
+import {character,trims} from './crew.js?v=25';
+import {sky,wordmark,hangar} from './cosmos.js?v=25';
 
 const compact=(k,title,i)=>action(k,title,i,'btn ghost compact');
 const configSummary=s=>`${s.humans} ${s.humans===1?'Person':'Personen'} · ${s.bots} KI · ${s.traitors} ${s.traitors===1?'Saboteur':'Saboteure'}`;
@@ -28,7 +28,8 @@ export function menu(x){
       <div class="home-actions">
         <button data-do="create" class="btn heroAction">${icon('plus',30)}Neue Lobby</button>
         <button data-do="join" class="btn heroAction join">${icon('code',27)}Mit Code beitreten</button>
-        <button data-do="guide" class="btn flat">${icon('book',20)}So wird gespielt</button>
+        ${x.info.orders?`<div class="practiceBar">${action('guide','Spielregeln','book','btn flat')}${action('training','Aufgaben üben','terminal','btn flat')}</div>`:
+          action('guide','So wird gespielt','book','btn flat')}
       </div>
     </section>
     <footer class="spread"><div class="row">${statusBar(x)}<span class="dotsep"></span><span>${x.lab?'Lokale Testkonten':'Spielwerk-Konto'}</span></div>

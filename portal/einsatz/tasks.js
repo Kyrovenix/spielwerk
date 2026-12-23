@@ -1,19 +1,16 @@
-import {$,$$,esc,action,tool,icon,sheet,toast} from './ui.js?v=24';
+import {$,$$,esc,action,tool,icon,sheet,toast} from './ui.js?v=25';
 
 const codes={power:'Spannung',sensor:'Ringe',data:'Pakete',cooling:'Durchfluss',sample:'Spektrum',cargo:'Kennungen',diag:'Relais'};
-export function challenge(x,q){
-  if(!q)return;
-  if(x.nonce===q.nonce)return;
-  const d=$('#ns-modal');
+export function standard(x,q,practice,send){
   const info=x.info.tasks[q.key];
-  x.nonce=q.nonce;
-  const win=sheet(q.repair?'Störung beheben':info[0],`<div class="over">${esc(x.map.zones[q.key])} / ${codes[q.key]}</div><p class="puzzlehint">${esc(info[1])}</p>
-          <div id="puzzle"></div>`,action('retry','Neu ansetzen','loop','btn ghost compact')+
+  const back=practice?tool('backList','Alle Übungen','back'):'';
+  const win=sheet(q.repair?'Störung beheben':info[0],`<div class="over">${practice?'Übung':esc(x.map.zones[q.key])} / ${codes[q.key]}</div><p class="puzzlehint">${esc(info[1])}</p>
+          <div id="puzzle" class="unit-${q.key}"></div>`,back+action('retry','Neu ansetzen','loop','btn ghost compact')+
           action('submit','Bestätigen','check'),'puzzle');
   const board=$('#puzzle');
   let state=[],flashing=false,timer;
   const submit=$('[data-do=submit]',win);
-  const submitAnswer=()=>{x.send({type:'solve',nonce:q.nonce,answer:state})};
+  const submitAnswer=()=>send('solve',{answer:state});
   const update=()=>{
     if(!board.isConnected)return;
     const value=state.reduce((s,id)=>s+q.cells[id],0);
@@ -90,12 +87,6 @@ export function challenge(x,q){
   };
   submit.onclick=submitAnswer;
   $('[data-do=retry]',win).onclick=init;
-  d.addEventListener('close',()=>{
-    clearInterval(timer);
-    if(x.nonce===q.nonce){
-      x.nonce=null;
-      if(x.state?.me?.challenge?.nonce===q.nonce)x.send({type:'cancel',nonce:q.nonce})
-    }
-  },{once:true});
   init()
+  return {win,dispose:()=>clearInterval(timer)}
 }

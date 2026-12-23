@@ -1,9 +1,9 @@
-import {$,$$,esc,action,tool,sheet,clock,who,icon,portrait,names,faction,toast,redName} from './ui.js?v=24';
-import {keyLabel} from './sound.js?v=24';
-import {topbar} from './lobby.js?v=24';
-import {sky} from './cosmos.js?v=24';
-import {character} from './crew.js?v=24';
-import {blueprint} from './draw.js?v=24';
+import {$,$$,esc,action,tool,sheet,clock,who,icon,portrait,names,faction,toast,redName} from './ui.js?v=25';
+import {keyLabel} from './sound.js?v=25';
+import {topbar} from './lobby.js?v=25';
+import {sky} from './cosmos.js?v=25';
+import {character} from './crew.js?v=25';
+import {blueprint} from './draw.js?v=25';
 
 function swap(el,html){if(el&&el._html!==html){el.innerHTML=html;el._html=html}}
 const person=(x,id)=>x.state.roster.find(row=>row.id===id);
@@ -39,37 +39,126 @@ export function speakState(x){
     $('#planSpeaking').textContent=$('#micState').textContent;
     $('#planSpeaking').classList.toggle('sabName',$('#micState').classList.contains('sabName'));
   }
+  if(x.lastNote&&x.state.speech.some(y=>y.source==='correction'&&y.actor===x.state.me.id&&y.replaces===x.lastNote.turn)){
+    x.lastNote=null
+  }
   const note=x.lastNote;
+  const hint=note?.term==='Vent'?'Vent':'safen';
+  const pending=note?.sentUntil>performance.now();
   const canEdit=note&&x.state.speech.some(y=>y.turn===note.turn&&x.state.t-y.t<21.5);
-  swap($('#transcriptCorrection'),canEdit?`<div class="spread"><small>${esc(note.text)}</small>${action('correct','Korrigieren','','btn compact ghost')}</div>`:'')
+  swap($('#transcriptCorrection'),canEdit&&pending?'<small role="status">Korrektur wird gesendet …</small>':
+    canEdit?`<div class="spread"><small>${note.original?'Angepasst · ':''}${esc(note.text)}</small>
+    ${note.alternative?action('useSafen','„'+hint+'“ gemeint?','','btn compact'):''}
+    ${action('correct','Korrigieren','','btn compact ghost')}</div>`:'');
+  const suggest=$('[data-do=useSafen]');
+  if(suggest)suggest.onclick=()=>{if(x.lastNote===note)sendCorrection(x,note,note.alternative)}
+}
+function sendCorrection(x,note,text){
+  if(!note||!text||x.lastNote!==note||note.sentUntil>performance.now())return;
+  const id=crypto.randomUUID();x.sound.mark(id);
+  note.sentUntil=performance.now()+3000;
+  note.draft=text;
+  x.send({type:'correct',turn:note.turn,text,id});speakState(x)
 }
 export function correction(x){
   const last=x.lastNote;if(!last)return;
-  const d=sheet('Erkennung korrigieren',`<textarea class="full" rows="3" maxlength="220" id="fixed">${esc(last.text)}</textarea>
+  const d=sheet('Erkennung korrigieren',`<textarea class="full" rows="3" maxlength="220" id="fixed">${esc(last.draft||last.text)}</textarea>
+  ${last.original?`<p class="hint">Ursprünglich erkannt · ${esc(last.original)}</p>${action('restoreWords','Original übernehmen','','btn compact ghost')}`:''}
   <p class="hint">Die Korrektur ist für die ganze Gruppe sichtbar.</p>`,action('sendCorrection','Korrektur senden','send'));
+  if(last.original)$('[data-do=restoreWords]',d).onclick=()=>{$('#fixed',d).value=last.original};
   $('[data-do=sendCorrection]',d).onclick=()=>{
     const text=$('#fixed').value.trim();if(!text)return;
-    const id=crypto.randomUUID();x.sound.mark(id);x.send({type:'correct',turn:last.turn,text,id});x.lastNote=null;d.close()
+    sendCorrection(x,last,text);d.close()
   }
+}
+function address(x,name){
+  const input=$('#textChat');
+  if(!input||!name||!x.state.roster.some(p=>p.name===name&&!p.out&&p.id!==x.state.me.id))return;
+  const prefix=name+', ';
+  // Nur eine mit dieser Taste gesetzte Anrede ersetzen. Freitext bleibt erhalten.
+  const old=input._address||'';
+  let body=old&&input.value.startsWith(old)?input.value.slice(old.length):input.value;
+  if(body.startsWith(prefix))body=body.slice(prefix.length);
+  if(prefix.length+body.length>input.maxLength){
+    toast('Die Anrede passt nicht mehr in die Nachricht.');return
+  }
+  input.value=prefix+body;input._address=prefix;
+  input.focus();input.setSelectionRange(input.value.length,input.value.length)
+}
+function bindChat(x){
+  const area=$('#lines'),jump=$('#newLines');
+  if(!area||!jump)return;
+  const changed=()=>{
+    if(area._height!==area.clientHeight&&area._following)area.scrollTop=area.scrollHeight;
+    area._height=area.clientHeight;
+    const remaining=area.scrollHeight-area.scrollTop-area.clientHeight;
+    area._following=remaining<28;
+    area.classList.toggle('older',area.scrollTop>3);
+    if(area._following)jump.hidden=true
+  };
+  area.addEventListener('scroll',changed,{passive:true});
+  area.onclick=e=>{
+    const name=e.target.closest('[data-address]')?.dataset.address;
+    if(name)address(x,name)
+  };
+  jump.onclick=()=>{area.scrollTop=area.scrollHeight;changed();area.focus({preventScroll:true})};
+  // Eine eingeklappte Tastatur oder die Korrekturzeile ändert die sichtbare Höhe.
+  x.chatWatch=new ResizeObserver(()=>{
+    if(!area.isConnected)return;
+    if(area._following)area.scrollTop=area.scrollHeight;
+    changed()
+  });
+  x.chatWatch.observe(area);
+  changed()
 }
 function chat(x){
   const s=x.state;
-  const speaker=s.speaker;
   const area=$('#lines');
   if(!area)return;
   const last=s.speech.at(-1)?.turn||0,key=last+'-'+Number(x.prefs.captions);
   if(key===x.lastChat)return;
-  const bottom=area.scrollHeight-area.scrollTop-area.clientHeight<85;
+  const bottom=area._following||area.scrollHeight-area.scrollTop-area.clientHeight<28;
   const entries=s.speech.filter(r=>x.prefs.captions||r.source==='text'||r.source==='correction'||(r.source==='bot'&&!x.lobby.settings.voice));
   const corrected=new Set(s.speech.filter(r=>r.source==='correction').map(r=>r.replaces));
-  area.innerHTML=entries.map(r=>{
+  const active=new Set(entries.map(r=>String(r.turn)));
+  const previous=new Map();
+  for(const row of [...area.children]){
+    if(active.has(row.dataset.turn))previous.set(row.dataset.turn,row);
+    else row.remove()
+  }
+  const fresh=entries.some(r=>r.turn>(area._latest||0));
+  const canReply=!!$('#textChat');
+  let cursor=area.firstElementChild;
+  for(const r of entries){
     const p=person(x,r.actor);
-    return `<article class="line ${p.id===s.me.id?'mine':''}">${portrait(p.color,p.trim,38)}
-      <div class="bubble"><div class="row"><b class="chatTitle${redName(s.me,p.id)?' sabName':''}">${who(p)}</b>
+    const title=`<b class="chatTitle${redName(s.me,p.id)?' sabName':''}">${who(p)}</b>`;
+    const head=canReply&&!p.out&&p.id!==s.me.id?
+      `<button type="button" class="address" data-address="${esc(p.name)}" title="${esc(p.name)} im Gruppenfunk antworten" aria-label="${esc(p.name)} im Gruppenfunk antworten">${title}${icon('reply',15)}</button>`:title;
+    const code=String(r.turn);
+    let row=previous.get(code);
+    if(!row){
+      row=document.createElement('article');
+      row.className='line'+(p.id===s.me.id?' mine':'');row.dataset.turn=code;
+      row.innerHTML=`${portrait(p.color,p.trim,38)}
+      <div class="bubble"><div class="row">${head}
       ${r.source==='voice'?`<span title="Automatisch erkannt">${icon('mic',14)}</span>`:r.source==='correction'?'<small>Korrektur</small>':''}<time>${clock(r.t)}</time></div>
-      <div class="sentence">${corrected.has(r.turn)?`<s>${esc(r.text)}</s> <small>berichtigt</small>`:esc(r.text)}</div></div></article>`
-  }).join('')||`<div class="quiet">${icon('wave',34)}<span>${x.prefs.captions?'Die Leitung ist frei. Wer hat etwas beobachtet?':'Sprachuntertitel sind ausgeblendet.'}</span></div>`;
-  if(bottom||!x.lastChat||s.speech.at(-1)?.actor===s.me.id)area.scrollTop=area.scrollHeight;
+      <div class="sentence"></div></div>`;
+      area.insertBefore(row,cursor)
+    }
+    if(row._corrected!==corrected.has(r.turn)){
+      row._corrected=corrected.has(r.turn);
+      $('.sentence',row).innerHTML=row._corrected?`<s>${esc(r.text)}</s> <small>berichtigt</small>`:esc(r.text)
+    }
+    cursor=row.nextElementSibling
+  }
+  if(!entries.length)area.innerHTML=`<div class="quiet">${icon('wave',34)}<span>${x.prefs.captions?'Die Leitung ist frei. Wer hat etwas beobachtet?':'Sprachuntertitel sind ausgeblendet.'}</span></div>`;
+  const jump=$('#newLines');
+  if(bottom||!x.lastChat||s.speech.at(-1)?.actor===s.me.id){
+    area.scrollTop=area.scrollHeight;area._following=true;jump.hidden=true
+  }else if(fresh){
+    jump.hidden=false
+  }
+  area._latest=last;
   x.lastChat=key
 }
 function namesPanel(x){
@@ -152,19 +241,21 @@ export function meeting(x,init,previous){
        </div>
        <div class="talkGrid">
         <section class="discussion"><header class="spread"><h2>${result?'Auswertung':'Gruppenfunk'}</h2><span class="chip" id="speaking"></span></header>
-        ${result?verdict(x):`<div id="lines" role="log" aria-live="polite"></div>${!isVote?composer(x):'<div class="note">Der Funk ist geschlossen. Wähle jetzt oder enthalte dich.</div>'}`}
+        ${result?verdict(x):`<div class="talkStream"><div id="lines" tabindex="0" role="log" aria-label="Gruppenfunk" aria-live="polite"></div>
+        <button type="button" id="newLines" hidden>${icon('arrow',16)}Neue Beiträge</button></div>${!isVote?composer(x):'<div class="note">Der Funk ist geschlossen. Wähle jetzt oder enthalte dich.</div>'}`}
         </section>
         <section class="voters"><div class="spread"><h2>${isVote?'Deine Stimme':'Besatzung'}</h2><span id="voted" class="dim"></span></div>
           <div id="candidates"></div><div id="choice"></div></section>
        </div>
       </section></main>`;
     window.scrollTo(0,0);
+    bindChat(x);
     const form=$('#say');
     if(form)form.onsubmit=e=>{
       e.preventDefault();
       const input=$('#textChat'),text=input.value.trim();if(!text)return;
       const id=crypto.randomUUID();x.sound.mark(id);
-      x.send({type:'chat',text,id});input.value='';input.focus()
+      x.send({type:'chat',text,id});input.value='';input._address='';input.focus()
     }
   }
   $('#remaining').textContent=clock(Math.ceil(s.left));$('#remaining').classList.toggle('bad',s.left<8);

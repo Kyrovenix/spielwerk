@@ -1,7 +1,7 @@
-import {clamp,dist,labelColor} from './ui.js?v=24';
-import {botCanvas} from './crew.js?v=24';
-import {drawVents,markVents} from './vents.js?v=24';
-import {paintDeck,snowLayer,machineryLights,routeColors,U as UNIT,TAU,rect,poly,line,circle,type,edge} from './interior.js?v=24';
+import {clamp,dist,labelColor} from './ui.js?v=25';
+import {botCanvas} from './crew.js?v=25';
+import {drawVents,markVents} from './vents.js?v=25';
+import {paintDeck,snowLayer,machineryLights,routeColors,U as UNIT,TAU,rect,poly,line,circle,type,edge} from './interior.js?v=25';
 const themes={
   orbit:['#263c44','#101e26','#73d9d1','#c99358','#070e17'],
   freight:['#4a4036','#231e1c','#e3a960','#ef7852','#100e13'],

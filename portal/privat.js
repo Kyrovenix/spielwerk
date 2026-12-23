@@ -46,7 +46,7 @@ async function main(){
   },exit);
   account.on(()=>{if(uid!==account.uid||account.status!=='member')exit()});
   moderation.on(()=>{if(moderation.banned)exit()});
-  const {portrait}=await import('./einsatz/crew.js?v=24');
+  const {portrait}=await import('./einsatz/crew.js?v=25');
   if(going)return;
   document.title='Nullsignal · Spielwerk';
   el('title').insertAdjacentHTML('beforebegin',`<div class="crew-badge">${portrait('#1dd9e8',0,82)}${portrait('#ff4c45',1,68)}</div>`);
@@ -158,7 +158,7 @@ async function main(){
   async function enter(connect){
     if(going||active)return;
     status.textContent='Freigabe bestätigt · Das Spiel wird geladen …';
-    const [check,client]=await Promise.all([F.getDocFromServer(access),import('./einsatz/client.js?v=24')]);
+    const [check,client]=await Promise.all([F.getDocFromServer(access),import('./einsatz/client.js?v=25')]);
     if(!current(check)||check.data()?.grant!==grant||check.data()?.enabled!==true||account.uid!==uid||moderation.banned)return exit();
     if(going||active)return;
     active=true;stop();clearInterval(timer);

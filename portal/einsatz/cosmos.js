@@ -1,5 +1,5 @@
 // Die Kulisse bleibt auch ohne Bilderdienst, WebGL und externe Ressourcen animiert.
-import {character,palette} from './crew.js?v=24';
+import {character,palette} from './crew.js?v=25';
 const stars=(()=>{
   let seed=509381;
   function rand(){seed=Math.imul(48271,seed)>>>0;return seed/4294967296}

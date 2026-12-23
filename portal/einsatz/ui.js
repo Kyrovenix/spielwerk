@@ -12,8 +12,10 @@ export const faction=role=>['sab','mask','breaker'].includes(role);
 export const redName=(me,id)=>faction(me?.role)&&(id===me.id||!!me.allies?.includes(id));
 export const labelColor=(me,id)=>redName(me,id)?'#ff5158':id===me?.id?'#fff492':'#fff';
 export const names=(roster,id)=>roster.find(x=>x.id===id)?.name??(id==='skip'?'Enthaltung':'–');
-export {palette,portrait} from './crew.js?v=24';
+export {palette,portrait} from './crew.js?v=25';
 const paths={
+ reply:'M10 5 4 11l6 6M5 11h8q7 0 7 8',
+ tank:'M8 6V3h8v3M7 6h10l2 4v10H5V10zM5 12h14M10 16h4',
  arrow:'M4 12h16m-6-6 6 6-6 6',back:'M20 12H4m6-6-6 6 6 6',close:'M6 6l12 12M6 18 18 6',
  plus:'M4 12h16M12 4v16',minus:'M4 12h16',check:'M4 12l5 5L20 6',play:'M7 4v16l13-8z',pause:'M8 5v14M16 5v14',
  people:'M14 20v-2c0-5-11-5-11 0v2M15 5a3.5 3.5 0 0 1 0 7M17 15q4 0 4 5M12 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
@@ -78,9 +80,9 @@ export function toast(text,bad=false){
 export function frame(assets,control=false){
   document.documentElement.lang='de';
   document.title=control?'Nullsignal · Auswertung':'Nullsignal · Spielwerk';
-  for(const f of control?['base','control']:['base','game','comic']){
+  for(const f of control?['base','control']:['base','game','comic','instruments']){
     const link=document.createElement('link');
-    link.rel='stylesheet';link.href=assets+f+'.css?v=24';
+    link.rel='stylesheet';link.href=assets+f+'.css?v=25';
     document.head.appendChild(link);
   }
   document.body.innerHTML='<div id="ns"></div><dialog id="ns-modal"></dialog><div id="ns-toast" role="status"></div>';

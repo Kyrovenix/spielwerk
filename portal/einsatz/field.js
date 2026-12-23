@@ -1,8 +1,8 @@
-import {$,$$,action,tool,esc,icon,clock,dist,faction,portrait,names,who,sheet,toast} from './ui.js?v=24';
-import {World,blueprint} from './draw.js?v=24';
-import {challenge} from './tasks.js?v=24';
-import {badge} from './crew.js?v=24';
-import {ventButton,ventPanel} from './vents.js?v=24';
+import {$,$$,action,tool,esc,icon,clock,dist,faction,portrait,names,who,sheet,toast} from './ui.js?v=25';
+import {World,blueprint} from './draw.js?v=25';
+import {challenge} from './instruments.js?v=25';
+import {badge} from './crew.js?v=25';
+import {ventButton,ventPanel} from './vents.js?v=25';
 
 const actionLabels={hit:['Trennen','bolt','Q'],report:['Melden','flag','R'],use:['Bedienen','terminal','E'],skill:['Fähigkeit','shield','F'],alarm:['Stören','wave','X'],call:['Besprechung','radio','C']};
 const skills={tech:'Fernzugriff',guard:'Schützen',mask:'Tarnen',mediator:'Fernruf',analyst:'Analysieren',breaker:'Funkstille'};
@@ -48,7 +48,10 @@ function mapOptions(x){
 }
 function taskRows(x){
   const me=x.state.me,active=x.world?.aim;
-  return me.tasks.map((id,i)=>`<button class="mission ${active===id?'track':''}" data-do="go-${id}"><b>${i+1}</b><span>${esc(x.map.zones[id])}<small>${esc(x.info.tasks[id][0])}</small></span>${icon('target',15)}</button>`).join('')||
+  return me.tasks.map((id,i)=>{
+    const order=me.orders?.[id],name=x.info.orders?.[order?.kind]?.[0]||x.info.tasks[id][0];
+    return `<button class="mission ${active===id?'track':''}" data-do="go-${id}"><b>${i+1}</b><span>${esc(x.map.zones[id])}<small>${esc(name)}${order?.part?' · '+order.part+'/2':''}</small></span>${icon('target',15)}</button>`
+  }).join('')||
     `<div class="hint">${faction(me.role)?'Deine Tarnaufträge sind erledigt.':'Alle eigenen Aufträge erledigt.'}</div>`;
 }
 function refresh(el,html){if(el&&el._html!==html){el.innerHTML=html;el._html=html}}
@@ -87,6 +90,11 @@ export function field(x,init,prev,newRound){
     });
   }
   if(prev&&me.tasks.length<prev.me.tasks.length&&!newRound)toast('Modul abgeschlossen.');
+  const nextStep=prev?.me.challenge?.to;
+  if(nextStep&&me.orders?.[nextStep]?.part===2&&!me.challenge&&!newRound){
+    x.world.aim=nextStep;x.sound.fx('done');
+    toast('Weiter zum zweiten Schritt · '+x.map.zones[nextStep]);
+  }
   if(!newRound&&prev?.me.alive&&!me.alive)toast('Kontakt getrennt. Deine Stimme ist jetzt stumm.');
   if(!newRound&&!prev?.alarm&&s.alarm){
     if(prev?.me.challenge?.key===s.alarm.key&&!me.challenge)toast('Auftrag unterbrochen. Die Anlage ist gestört.')

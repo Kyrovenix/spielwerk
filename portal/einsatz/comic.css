@@ -73,9 +73,11 @@ dialog>footer{background:#222642}
 .home-actions{width:clamp(318px,min(26vw,49vh),530px);gap:clamp(15px,2.2vh,26px);justify-items:stretch}
 .home-actions .heroAction{position:relative;min-height:60px;height:clamp(65px,8.5vh,94px);display:flex;align-items:center;justify-content:center;border:4px solid #0e0d1f;border-radius:23px;color:#0e2532;box-shadow:inset 0 5px #dcffdf88,inset 0 -7px #25b882,0 5px #0b091c,0 9px 2px #0002;background:#65edaa;gap:15px;font:600 clamp(24px,min(2.25vw,3.6vh),40px) var(--title);padding:7px 23px 11px;letter-spacing:.008em}
 .heroAction svg{stroke-width:3.2}
-.home-actions .heroAction:hover{background:#75f9ba;transform:translateY(-2px) rotate(-1deg)}
+.home-actions .heroAction:hover{background:#75f9ba}
 .home-actions .heroAction.join{color:#191f3c;background:#eff3ff;box-shadow:inset 0 5px white,inset 0 -7px #a5b1da,0 5px #0b091c,0 9px 2px #0002}
-.home-actions .heroAction.join:hover{transform:translateY(-2px) rotate(1deg)}
+/* Auch ein Zeiger am Rand darf die Schaltfläche nicht unter sich wegschieben. */
+.home-actions .btn:not(:disabled):is(:hover,:active){transform:none}
+.home-actions .btn:not(:disabled):active{filter:brightness(.94)}
 .home-actions>.flat{font-family:Nunito;font-size:17px;font-weight:900;justify-self:center;margin:0;color:#dadeff}
 .home>footer{font-size:14px;color:var(--pale);font-weight:750}
 .home>footer .chip{color:var(--paper)}.edition{color:white;text-shadow:var(--outline);font-weight:900}
@@ -318,6 +320,14 @@ dialog>footer{background:#222642}
 .discussion>header,.composer{background:#30365f}
 .discussion>header{border-bottom:3px solid #1b1c39;box-shadow:inset 0 3px #656893}
 #lines{padding:13px 15px;scrollbar-color:#3b426e transparent;scrollbar-gutter:auto}
+.talkStream{min-height:0;flex:1;position:relative;display:flex;flex-direction:column}
+#lines.older{mask-image:linear-gradient(transparent,#000 10px)}
+#lines:focus-visible{outline-offset:-4px}
+.line .address{min-width:0;display:inline-flex;align-items:center;gap:5px;margin:-3px 0;padding:3px 0;border-radius:4px;text-align:left}
+.line .address svg{color:#687095;flex-shrink:0}
+.line .address:hover b,.line .address:focus-visible b{text-decoration:underline;text-underline-offset:2px}
+#newLines{display:flex;align-self:center;align-items:center;flex:none;margin:4px auto 9px;gap:6px;padding:6px 14px;border-radius:18px;border:2px solid #1b1c39;box-shadow:0 3px #1b1c39a8;background:#ffda63;color:#15152e;font-size:14px;font-weight:900;white-space:nowrap}
+#newLines svg{transform:rotate(90deg)}
 .line{align-items:center;padding:5px 0;gap:11px}
 .line+.line{border:none}
 .line .portrait{width:47px;height:auto}
@@ -329,14 +339,23 @@ dialog>footer{background:#222642}
 .line time{font:800 12px Nunito}
 .sentence{font-size:16px;font-weight:700;line-height:1.32}
 .quiet{color:#171838;font-weight:900}.quiet svg{color:#2e345d}
-.composer{border-top:3px solid #151832;padding:12px 15px 15px}
+.composer{border-top:3px solid #151832;padding:12px 15px 15px;grid-template-columns:minmax(0,1fr);flex:none}
+.composer form{grid-template-columns:minmax(0,1fr) 50px}
+.composer input,.composer #micState{min-width:0;overflow-wrap:anywhere}
 .composer input{background:white;font-weight:750;box-shadow:inset 0 3px #dfe2ed;font-size:16px;color:#161937}
 .composer input::placeholder{color:#6b7291;font-weight:700}
 .composer input:focus-visible{outline:2px solid var(--mint);outline-offset:0}
 .composer .btn{padding:9px 12px}.composer #say button{background:#ffda5a}
 .ptt kbd{margin-left:1px;font:800 12px Nunito}
 .btn.ptt.recording{box-shadow:inset 0 4px #eefff4,inset 0 -4px #37b584,0 3px #121129}
-#transcriptCorrection small{color:white}
+#transcriptCorrection .spread{flex-wrap:wrap;gap:8px;justify-content:flex-end}
+#transcriptCorrection small{color:white;min-width:0;flex:1 1 130px;margin-right:auto}
+#transcriptCorrection .btn{flex:none;white-space:nowrap}
+@media(max-width:520px){
+  #transcriptCorrection .spread{gap:6px}
+  #transcriptCorrection small:not(:only-child){flex-basis:100%}
+  #transcriptCorrection .btn{flex:1 1 auto;padding-inline:6px;font-size:15px}
+}
 .voters .dim{color:#d7defd}
 #candidates{gap:9px;padding:1px 3px 5px}
 .candidate,.candidate:not(:disabled){border:3px solid #12132e;box-shadow:inset 0 -4px #bbbfd6,0 2px #0d0f22;border-radius:14px;background:#f4f5ff;color:#20213a;text-shadow:none}
