@@ -1,8 +1,8 @@
-import {$,$$,esc,action,tool,logo,icon,portrait,palette,sheet,toast,faction,confirmAction,clock} from './ui.js?v=25';
-import {preferences,keyLabel} from './sound.js?v=25';
-import {blueprint} from './draw.js?v=25';
-import {character,trims} from './crew.js?v=25';
-import {sky,wordmark,hangar} from './cosmos.js?v=25';
+import {$,$$,esc,action,tool,logo,icon,portrait,palette,sheet,toast,faction,confirmAction,clock} from './ui.js?v=26';
+import {preferences,keyLabel} from './sound.js?v=26';
+import {blueprint} from './draw.js?v=26';
+import {character,trims} from './crew.js?v=26';
+import {sky,wordmark,hangar} from './cosmos.js?v=26';
 
 const compact=(k,title,i)=>action(k,title,i,'btn ghost compact');
 const configSummary=s=>`${s.humans} ${s.humans===1?'Person':'Personen'} · ${s.bots} KI · ${s.traitors} ${s.traitors===1?'Saboteur':'Saboteure'}`;
@@ -36,16 +36,50 @@ export function menu(x){
       <span class="edition">${x.info.versions.game} &nbsp; / &nbsp; 4–12 Plätze</span></footer>
   </main>`
 }
+const soloNames={random:'Zufall',sab:'Imposter',crew:'Crew'};
+function soloPicker(settings){
+  // Ältere Testhosts verstehen dieses Feld noch nicht.
+  if(!Object.hasOwn(settings,'solo'))return '';
+  return `<div class="soloField" role="radiogroup" aria-labelledby="soloTitle" aria-describedby="soloInfo" hidden>
+    <span id="soloTitle">Dein Team im Solospiel</span>
+    <div class="soloChoices">${Object.entries(soloNames).map(([side,name])=>`<label class="teamPick ${side}">
+      <input type="radio" name="solo" value="${side}" ${side===settings.solo?'checked':''}>
+      <span>${icon('check',16)}${name}</span></label>`).join('')}</div>
+    <span class="hint" id="soloInfo" aria-live="polite"></span>
+  </div>`
+}
+function bindSolo(form){
+  const pick=$('.soloField',form);
+  if(!pick)return;
+  const inputs=$$('input[name=solo]',pick);
+  const update=()=>{
+    const single=Number(form.elements.humans.value)===1;
+    pick.hidden=!single;
+    if(!single)inputs[0].checked=true;
+    inputs.forEach(el=>{el.disabled=!single});
+    const side=form.elements.solo.value;
+    $('#soloInfo',pick).textContent=side==='random'?'Dein Team wird in jeder Runde neu ausgelost.':
+      `Du spielst in dieser Lobby als ${soloNames[side]}. Sonderrollen bleiben zufällig.`;
+    const help=$('[data-solo-tip]',form);
+    if(help)help.hidden=single;
+  };
+  form.elements.humans.addEventListener('input',update);
+  form.elements.humans.addEventListener('change',update);
+  pick.addEventListener('change',update);
+  update()
+}
 export function promptLobby(x,creating){
   const value=x.alias||'';
   const body=`<form id="lobbyEntry" class="group">
     <label class="field"><span>Dein Rufname</span><input id="alias" autocomplete="off" autocapitalize="words" maxlength="18" required placeholder="Name für diese Runde" value="${esc(value)}"></label>
     ${creating?`<div class="split">${number('humans','Menschen',x.info.defaults.humans,1,x.info.capacity||12)}${number('bots','KI-Spieler',x.info.defaults.bots,0,11)}</div>
-      <p class="hint">${x.lab?'Für eine Solorunde genügt ein Mensch. '+(x.info.capacity>1?'Weitere Testplätze haben einen eigenen Startlink im Hostfenster.':''):'Teile den Lobbycode mit freigegebenen Freunden.'} Karte, Rollen und Zeiten wählst du in der Lobby.</p>`:
+      ${soloPicker(x.info.defaults)}
+      <p class="hint" data-solo-tip>${Object.hasOwn(x.info.defaults,'solo')?'Allein? Stelle «Menschen» auf 1 und wähle dein Team. ':''}${x.lab?'Weitere Testplätze haben einen eigenen Startlink im Hostfenster.':'Teile den Lobbycode mit freigegebenen Freunden.'}</p>`:
       `<label class="field"><span>Privater Lobbycode</span><input id="joinCode" maxlength="6" required pattern="[A-Za-z2-9]{6}" autocomplete="off" autocorrect="off" placeholder="6 Zeichen" value="${esc(x.invite||'')}"></label>`}
     <button class="btn full" type="submit">${creating?'Lobby erstellen':'Lobby beitreten'}${icon('arrow')}</button>
     </form>`;
   const win=sheet(creating?'Neue Lobby':'Mit Code beitreten',body);
+  if(creating)bindSolo($('#lobbyEntry',win));
   if(value&&!creating)$('#joinCode',win).focus();else $('#alias',win).focus();
   $('#lobbyEntry',win).onsubmit=e=>{
     e.preventDefault();
@@ -56,7 +90,8 @@ export function promptLobby(x,creating){
     if(creating){
       const f=e.currentTarget,humans=+f.humans.value,bots=+f.bots.value,n=humans+bots;
       if(n<4||n>12){toast('Zusammen brauchen wir 4 bis 12 Plätze.',true);return}
-      data.settings={humans,bots,traitors:n>=7?2:1}
+      data.settings={humans,bots,traitors:n>=7?2:1};
+      if(humans===1&&f.elements.solo)data.settings.solo=f.elements.solo.value
     }else data.code=$('#joinCode',win).value.toUpperCase();
     x.send(data)
   }
@@ -100,6 +135,7 @@ export function lobby(x){
           <div class="mapwindow"><canvas id="preview"></canvas><span>${esc(map.subtitle)}</span></div>
           <div class="facts">
             <strong>${configSummary(s)}</strong>
+            ${l.owner&&s.humans===1&&s.solo?`<span class="soloBadge ${s.solo}">Dein Team · ${soloNames[s.solo]}</span>`:''}
             <span>${s.assignments} Aufträge pro Person · ${x.info.levels[s.level]}</span>
             <span>${s.talk} s Aussprache · ${s.vote} s Abstimmung</span>
             <span>${[s.voice?'Sprechfunk':'',s.text?'Textchat':'',s.roles.length?s.roles.length+' Sonderrollen':'Klassische Rollen'].filter(Boolean).join(' · ')}</span>
@@ -123,6 +159,7 @@ export function rules(x){
     `<div class="split">${select('map','Einsatzort',Object.fromEntries(x.info.maps.map(m=>[m.id,m.name])),s.map)}
       ${select('level','KI-Schwierigkeit',x.info.levels,s.level)}
       ${number('humans','Menschen',s.humans,l.seats.length,x.info.capacity||12)}${number('bots','KI-Spieler',s.bots,0,11)}
+      ${soloPicker(s)}
       ${number('traitors','Saboteure',s.traitors,1,3)}${number('assignments','Aufträge pro Person',s.assignments,2,6)}
       ${number('talk','Aussprache in Sekunden',s.talk,20,180)}${number('vote','Wahl in Sekunden',s.vote,10,60)}
       ${number('cooldown','Pause zwischen Angriffen in s',s.cooldown,16,60)}${number('duration','Einsatzdauer in Sekunden',s.duration,180,1200)}
@@ -141,6 +178,7 @@ export function rules(x){
      <nav class="tabs">${tabs.map((n,i)=>`<button class="${i===0?'on':''}" data-tab="${i}" type="button">${n}</button>`).join('')}</nav>
      ${panels.map((html,i)=>`<fieldset class="group" ${i?'hidden':''} ${l.owner?'':'disabled'}>${html}</fieldset>`).join('')}
     </form>`,l.owner?'<button form="rulesForm" type="submit" class="btn">Regeln übernehmen</button>':'','wide');
+  bindSolo($('#rulesForm',d));
   const show=i=>{$$('fieldset',d).forEach((v,j)=>v.hidden=i!==j);$$('[data-tab]',d).forEach((t,j)=>t.classList.toggle('on',i===j))};
   $$('[data-tab]',d).forEach(t=>t.onclick=()=>show(+t.dataset.tab));
   $('#rulesForm',d).addEventListener('invalid',e=>show($$('fieldset',d).indexOf(e.target.closest('fieldset'))),true);
@@ -148,6 +186,10 @@ export function rules(x){
     e.preventDefault();if(!l.owner)return;
     const data=new FormData(e.currentTarget),opts={};
     for(const [key,val] of Object.entries(s)){
+      if(key==='solo'){
+        opts.solo=Number(data.get('humans'))===1?(data.get('solo')||'random'):'random';
+        continue
+      }
       opts[key]=key==='roles'?[...data.keys()].filter(n=>n.startsWith('role-')).map(n=>n.slice(5)):
           typeof val==='boolean'?data.has(key):typeof val==='number'?Number(data.get(key)):data.get(key)
     }

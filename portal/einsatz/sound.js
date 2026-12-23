@@ -1,5 +1,5 @@
-import {clamp,toast} from './ui.js?v=25';
-import {Score,mixer,move,HEADROOM} from './score.js?v=25';
+import {clamp,toast} from './ui.js?v=26';
+import {Score,mixer,move,HEADROOM} from './score.js?v=26';
 const defaults={music:20,sfx:46,people:86,bots:78,captions:true,ptt:'ShiftRight',zoom:100};
 function load(){
   let stored={};
@@ -128,7 +128,7 @@ export class Sound{
       m.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
       if(m!==this.mic||m.released){stops(m.stream);return}
       m.ctx=new AudioContext({sampleRate:16000});
-      await m.ctx.audioWorklet.addModule(this.path+'capture.js?v=25');
+      await m.ctx.audioWorklet.addModule(this.path+'capture.js?v=26');
       if(m!==this.mic||m.released){stops(m.stream);await m.ctx.close().catch(()=>{});return}
       m.source=m.ctx.createMediaStreamSource(m.stream);
       m.node=new AudioWorkletNode(m.ctx,'ns-push',{numberOfOutputs:1,outputChannelCount:[1]});

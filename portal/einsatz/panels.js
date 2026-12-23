@@ -1,4 +1,4 @@
-import {icon} from './ui.js?v=25';
+import {icon} from './ui.js?v=26';
 
 const clamp=(x,n=10)=>Math.max(0,Math.min(n,Math.round(x)));
 const cableColors=['#ff7965','#6de9ff','#ffe36a','#ba98ff'];

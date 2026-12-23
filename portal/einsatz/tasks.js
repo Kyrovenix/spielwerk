@@ -1,4 +1,4 @@
-import {$,$$,esc,action,tool,icon,sheet,toast} from './ui.js?v=25';
+import {$,$$,esc,action,tool,icon,sheet,toast} from './ui.js?v=26';
 
 const codes={power:'Spannung',sensor:'Ringe',data:'Pakete',cooling:'Durchfluss',sample:'Spektrum',cargo:'Kennungen',diag:'Relais'};
 export function standard(x,q,practice,send){

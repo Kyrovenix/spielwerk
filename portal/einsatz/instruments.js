@@ -1,7 +1,7 @@
-import {$,$$,esc,action,icon,sheet,toast} from './ui.js?v=25';
-import {machinery} from './machinery.js?v=25';
-import {panels} from './panels.js?v=25';
-import {standard} from './tasks.js?v=25';
+import {$,$$,esc,action,icon,sheet,toast} from './ui.js?v=26';
+import {machinery} from './machinery.js?v=26';
+import {panels} from './panels.js?v=26';
+import {standard} from './tasks.js?v=26';
 
 const instruments={
   download:['download','#66deff'],upload:['arrow','#9be89d'],waste:['trash','#ffc65b'],scan:['scan','#60edcc'],

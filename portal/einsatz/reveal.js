@@ -1,6 +1,6 @@
-import {$,esc,faction,who} from './ui.js?v=25';
-import {character} from './crew.js?v=25';
-import {sky} from './cosmos.js?v=25';
+import {$,esc,faction,who} from './ui.js?v=26';
+import {character} from './crew.js?v=26';
+import {sky} from './cosmos.js?v=26';
 
 // Die Rollenkarte und ihr Klang sind nur für diesen Platz bestimmt.
 export const roles={

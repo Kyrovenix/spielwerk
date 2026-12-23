@@ -1,12 +1,12 @@
-import {$,$$,action,esc,icon,logo,frame,toast,confirmAction,sheet} from './ui.js?v=25';
-import {menu,lobby,rules,promptLobby,guide,audioSettings,statusBar,dressing} from './lobby.js?v=25';
-import {Sound,preferences} from './sound.js?v=25';
-import {blueprint} from './draw.js?v=25';
-import {field,showMap,interact,mark,roleInfo} from './field.js?v=25';
-import {meeting,ending,speakState,correction,meetingPlan} from './meeting.js?v=25';
-import {reveal} from './reveal.js?v=25';
-import {stateSound,uiSound} from './signals.js?v=25';
-import {training,practice} from './instruments.js?v=25';
+import {$,$$,action,esc,icon,logo,frame,toast,confirmAction,sheet} from './ui.js?v=26';
+import {menu,lobby,rules,promptLobby,guide,audioSettings,statusBar,dressing} from './lobby.js?v=26';
+import {Sound,preferences} from './sound.js?v=26';
+import {blueprint} from './draw.js?v=26';
+import {field,showMap,interact,mark,roleInfo} from './field.js?v=26';
+import {meeting,ending,speakState,correction,meetingPlan} from './meeting.js?v=26';
+import {reveal} from './reveal.js?v=26';
+import {stateSound,uiSound} from './signals.js?v=26';
+import {training,practice} from './instruments.js?v=26';
 
 export function open({ticket,lab,assets,connect=null,alias='',invite='',leave=null}){
   frame(assets);

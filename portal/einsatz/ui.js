@@ -12,7 +12,7 @@ export const faction=role=>['sab','mask','breaker'].includes(role);
 export const redName=(me,id)=>faction(me?.role)&&(id===me.id||!!me.allies?.includes(id));
 export const labelColor=(me,id)=>redName(me,id)?'#ff5158':id===me?.id?'#fff492':'#fff';
 export const names=(roster,id)=>roster.find(x=>x.id===id)?.name??(id==='skip'?'Enthaltung':'–');
-export {palette,portrait} from './crew.js?v=25';
+export {palette,portrait} from './crew.js?v=26';
 const paths={
  reply:'M10 5 4 11l6 6M5 11h8q7 0 7 8',
  tank:'M8 6V3h8v3M7 6h10l2 4v10H5V10zM5 12h14M10 16h4',
@@ -82,7 +82,7 @@ export function frame(assets,control=false){
   document.title=control?'Nullsignal · Auswertung':'Nullsignal · Spielwerk';
   for(const f of control?['base','control']:['base','game','comic','instruments']){
     const link=document.createElement('link');
-    link.rel='stylesheet';link.href=assets+f+'.css?v=25';
+    link.rel='stylesheet';link.href=assets+f+'.css?v=26';
     document.head.appendChild(link);
   }
   document.body.innerHTML='<div id="ns"></div><dialog id="ns-modal"></dialog><div id="ns-toast" role="status"></div>';

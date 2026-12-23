@@ -1,6 +1,6 @@
-import {$,esc,clamp,faction,portrait,toast} from './ui.js?v=25';
-import {badge} from './crew.js?v=25';
-import {U,rect,poly,circle,line,type,edge} from './interior.js?v=25';
+import {$,esc,clamp,faction,portrait,toast} from './ui.js?v=26';
+import {badge} from './crew.js?v=26';
+import {U,rect,poly,circle,line,type,edge} from './interior.js?v=26';
 
 const rim='#252339';
 const energy={A:'#ff705e',B:'#d890ff'};

@@ -1,8 +1,8 @@
-import {$,$$,action,tool,esc,icon,clock,dist,faction,portrait,names,who,sheet,toast} from './ui.js?v=25';
-import {World,blueprint} from './draw.js?v=25';
-import {challenge} from './instruments.js?v=25';
-import {badge} from './crew.js?v=25';
-import {ventButton,ventPanel} from './vents.js?v=25';
+import {$,$$,action,tool,esc,icon,clock,dist,faction,portrait,names,who,sheet,toast} from './ui.js?v=26';
+import {World,blueprint} from './draw.js?v=26';
+import {challenge} from './instruments.js?v=26';
+import {badge} from './crew.js?v=26';
+import {ventButton,ventPanel} from './vents.js?v=26';
 
 const actionLabels={hit:['Trennen','bolt','Q'],report:['Melden','flag','R'],use:['Bedienen','terminal','E'],skill:['Fähigkeit','shield','F'],alarm:['Stören','wave','X'],call:['Besprechung','radio','C']};
 const skills={tech:'Fernzugriff',guard:'Schützen',mask:'Tarnen',mediator:'Fernruf',analyst:'Analysieren',breaker:'Funkstille'};

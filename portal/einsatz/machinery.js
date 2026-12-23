@@ -1,5 +1,5 @@
-import {character} from './crew.js?v=25';
-import {icon,esc} from './ui.js?v=25';
+import {character} from './crew.js?v=26';
+import {icon,esc} from './ui.js?v=26';
 
 const clamp=n=>Math.max(0,Math.min(1,n));
 const svg=(view,content,cls='')=>`<svg class="${cls}" viewBox="${view}" aria-hidden="true" stroke-linejoin="round" stroke-linecap="round">${content}</svg>`;

@@ -30,6 +30,26 @@ dialog>header h2{text-shadow:0 3px #1e2441}
 dialog>footer{background:#222642}
 .note{background:#1c2041;border:2px solid #191934}
 .tabs{border-bottom:3px solid #16162e}.tabs button{font-weight:900;color:#bac3e7}.tabs button.on{border-bottom-width:4px}
+.soloField{grid-column:1/-1;min-width:0;display:grid;gap:9px}
+#soloTitle{font:900 15px Nunito;color:#e2e6ff}
+.soloChoices{display:grid;grid-template-columns:1fr 1.22fr 1fr;gap:5px;border-radius:18px;background:#181b35;padding:5px;border:2px solid #0f1023}
+.teamPick{position:relative;min-width:0;cursor:pointer;--team:#ffda62}
+.teamPick.sab{--team:#ff858a}.teamPick.crew{--team:#6ce4c4}
+.teamPick input{position:absolute;inset:0;margin:0;height:100%;width:100%;opacity:0;cursor:pointer;touch-action:manipulation}
+.teamPick span{display:flex;min-height:44px;align-items:center;justify-content:center;border-radius:12px;color:#e1e6ff;gap:5px;font:400 18px var(--title);pointer-events:none}
+.teamPick svg{display:none;stroke-width:3px}
+.teamPick:hover span{background:#343c68}
+.teamPick input:checked+span{color:#141932;background:var(--team);box-shadow:inset 0 3px #ffffff44,inset 0 -4px #19152826}
+.teamPick input:checked+span svg{display:block}
+.teamPick input:focus-visible+span{outline:3px solid white;outline-offset:1px}
+.soloBadge{font-weight:900;color:#ffda62}.soloBadge.sab{color:#ffa2a5}.soloBadge.crew{color:#6ce4c4}
+@media(max-width:460px){
+  #lobbyEntry .split{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .soloChoices{padding:4px;gap:3px}.teamPick span{font-size:16px;gap:2px}
+}
+@media(max-width:359px){
+  .teamPick span{font-size:14px}.teamPick svg{width:12px}
+}
 #ns-toast{background:#222746;color:#ecfffd;border:3px solid #0e0f1f;border-radius:15px;box-shadow:0 4px #080615}
 .cover{background:#0b0b22ee}
 .home,.prep,.meeting,.closing{background:#090a1b}
